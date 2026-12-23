@@ -1,32 +1,54 @@
-# Build files and cache
-build/
-dist/
-*.spec.backup
-__pycache__/
-*.pyc
-*.pyo
-*.pyd
+# Prerequisites
+*.d
 
-# Virtual environment
-env/
-venv/
+# Object files
+*.o
+*.ko
+*.obj
+*.elf
 
-# Test downloads
-test_downloads/
-test_downloads_fix/
+# Linker output
+*.ilk
+*.map
+*.exp
 
-# Runtime files
-history.json
-config.json
+# Precompiled Headers
+*.gch
+*.pch
 
-# Installer
-QuickDownloader.iss
+# Libraries
+*.lib
+*.a
+*.la
+*.lo
 
-#installer output
-installer_output/
+# Shared objects (inc. Windows DLLs)
+*.dll
+*.so
+*.so.*
+*.dylib
 
-#ffmpeg
-ffmpeg/
+# Executables
+*.exe
+*.out
+*.app
+*.i*86
+*.x86_64
+*.hex
 
-# Output
-Output/
+# Debug files
+*.dSYM/
+*.su
+*.idb
+*.pdb
+
+# Kernel Module Compile Results
+*.mod*
+*.cmd
+.tmp_versions/
+modules.order
+Module.symvers
+Mkfile.old
+
+# debug information files
+*.dwo
