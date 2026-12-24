@@ -5,11 +5,18 @@
 #include "swiftget/sg_version.h"
 
 #include <curl/curl.h>
+#include <string.h>
 
 typedef struct {
     SgTransferId id;
     CURL *easy;
     SgNetworkDataFunc on_data;
+    SgNetworkHeadersFunc on_headers;
+    SgNetworkChunkFunc on_chunk;
+    gboolean identity_encoding;
+    gboolean has_content_range;
+    gboolean headers_delivered;
+    gboolean receive_paused;
     SgNetworkDoneFunc on_done;
     gpointer user_data;
     guint64 received_bytes;
@@ -181,7 +188,13 @@ on_curl_timer(CURLM *multi, long timeout_ms, void *client_data)
     }
 
     guint interval = (guint64) timeout_ms > G_MAXUINT
-        ? G_MAXUINT : (guint) timeout_ms;
+    ? G_MAXUINT : (guint) timeout_ms;
+
+    /* Prevent repeated zero-delay timers from monopolizing
+     * the GLib main context while a transfer is paused. */
+    if (interval == 0) {
+        interval = 1;
+    }
 
     /* Even a zero timeout gets a source; never recursively call curl from
      * its own timer callback. */
@@ -194,6 +207,67 @@ on_curl_timer(CURLM *multi, long timeout_ms, void *client_data)
     return 0;
 }
 
+static SgNetworkResponse
+response_info(SgTransfer *transfer)
+{
+    long status = 0;
+    curl_off_t length = -1;
+    (void) curl_easy_getinfo(transfer->easy, CURLINFO_RESPONSE_CODE, &status);
+    (void) curl_easy_getinfo(transfer->easy, CURLINFO_CONTENT_LENGTH_DOWNLOAD_T,
+                            &length);
+    SgNetworkResponse info = {
+        .http_status = status,
+        .content_length = length < 0 || (guint64) length > G_MAXINT64
+            ? -1 : (gint64) length,
+        .identity_encoding = transfer->identity_encoding,
+        .has_content_range = transfer->has_content_range
+    };
+    return info;
+}
+
+static gsize
+on_header(char *data, gsize size, gsize count, void *user_data)
+{
+    SgTransfer *transfer = user_data;
+    if (size != 0 && count > G_MAXSIZE / size) {
+        return 0;
+    }
+    gsize length = size * count;
+    /* New HTTP response block (including redirects or 1xx). */
+    if (length >= 5 && g_ascii_strncasecmp(data, "HTTP/", 5) == 0) {
+        transfer->identity_encoding = TRUE;
+        transfer->has_content_range = FALSE;
+        transfer->headers_delivered = FALSE;
+    } else if (length >= 17 &&
+               g_ascii_strncasecmp(data, "Content-Encoding:", 17) == 0) {
+        gchar *value = g_strndup(data + 17, length - 17);
+        g_strstrip(value);
+        if (g_ascii_strcasecmp(value, "identity") != 0) {
+            transfer->identity_encoding = FALSE;
+        }
+        g_free(value);
+    } else if (length >= 14 &&
+               g_ascii_strncasecmp(data, "Content-Range:", 14) == 0) {
+        transfer->has_content_range = TRUE;
+    }
+    return length;
+}
+
+static gboolean
+deliver_headers(SgTransfer *transfer)
+{
+    if (!transfer->headers_delivered) {
+        transfer->headers_delivered = TRUE;
+        SgNetworkResponse info = response_info(transfer);
+        if (transfer->on_headers != NULL &&
+            !transfer->on_headers(transfer->id, &info, transfer->user_data)) {
+            transfer->sink_error = TRUE;
+            return FALSE;
+        }
+    }
+    return !transfer->sink_error;
+}
+
 static gsize
 on_body(char *data, gsize size, gsize count, void *user_data)
 {
@@ -203,22 +277,37 @@ on_body(char *data, gsize size, gsize count, void *user_data)
         return 0;
     }
     gsize length = size * count;
-
-    /* Don't forward redirect/error response bodies to a future file sink. */
     long status = 0;
     if (curl_easy_getinfo(transfer->easy, CURLINFO_RESPONSE_CODE, &status)
         != CURLE_OK || status < 200 || status >= 300) {
         return length;
     }
 
-    if ((guint64) length > G_MAXUINT64 - transfer->received_bytes ||
-        (transfer->on_data != NULL &&
-         !transfer->on_data(transfer->id, (const guint8 *) data,
-                            length, transfer->user_data))) {
+    if (!deliver_headers(transfer) ||
+        (guint64) length > G_MAXUINT64 - transfer->received_bytes) {
         transfer->sink_error = TRUE;
         return 0;
     }
-
+    if (length == 0) {
+        return 0;
+    }
+    if (transfer->on_chunk != NULL) {
+        SgChunkAction action = transfer->on_chunk(
+            transfer->id, (const guint8 *) data, length, transfer->user_data);
+        if (action == SG_CHUNK_PAUSE) {
+            transfer->receive_paused = TRUE;
+            return CURL_WRITEFUNC_PAUSE;
+        }
+        if (action != SG_CHUNK_ACCEPT) {
+            transfer->sink_error = TRUE;
+            return 0;
+        }
+    } else if (transfer->on_data != NULL &&
+               !transfer->on_data(transfer->id, (const guint8 *) data,
+                                  length, transfer->user_data)) {
+        transfer->sink_error = TRUE;
+        return 0;
+    }
     transfer->received_bytes += (guint64) length;
     return length;
 }
@@ -251,7 +340,8 @@ report_transfer(SgTransfer *transfer, SgTransferStatus status,
         .http_status = http_status,
         .transport_code = (gint) code,
         .received_bytes = transfer->received_bytes,
-        .message = message
+        .message = message,
+        .response = response_info(transfer)
     };
 
     transfer->on_done(transfer->id, &result, transfer->user_data);
@@ -326,6 +416,10 @@ collect_completed(SgNetwork *network)
         long http_status = 0;
         (void) curl_easy_getinfo(easy, CURLINFO_RESPONSE_CODE, &http_status);
 
+        /* Validate successful zero-byte responses too. */
+        if (code == CURLE_OK && http_status >= 200 && http_status < 300) {
+            (void) deliver_headers(transfer);
+        }
         SgTransferStatus status;
         const gchar *description = NULL;
         if (transfer->sink_error) {
@@ -525,7 +619,8 @@ sg_network_get(SgNetwork *network, const SgNetworkRequest *request,
         return 0;
     }
     if (request == NULL || request->on_done == NULL ||
-        request->timeout_ms < 0) {
+        request->timeout_ms < 0 ||
+        (request->on_data != NULL && request->on_chunk != NULL)) {
         g_set_error_literal(error, SG_NETWORK_ERROR,
                             SG_NETWORK_ERROR_INVALID_ARGUMENT,
                             "Request, completion callback and valid timeout required");
@@ -543,6 +638,9 @@ sg_network_get(SgNetwork *network, const SgNetworkRequest *request,
     SgTransfer *transfer = g_new0(SgTransfer, 1);
     transfer->id = ++network->next_id;
     transfer->on_data = request->on_data;
+    transfer->on_headers = request->on_headers;
+    transfer->on_chunk = request->on_chunk;
+    transfer->identity_encoding = TRUE;
     transfer->on_done = request->on_done;
     transfer->user_data = request->user_data;
     transfer->easy = curl_easy_init();
@@ -567,6 +665,8 @@ sg_network_get(SgNetwork *network, const SgNetworkRequest *request,
     SG_EASY_OPTION(CURLOPT_ERRORBUFFER, transfer->error_buffer);
     SG_EASY_OPTION(CURLOPT_WRITEFUNCTION, on_body);
     SG_EASY_OPTION(CURLOPT_WRITEDATA, transfer);
+    SG_EASY_OPTION(CURLOPT_HEADERFUNCTION, on_header);
+    SG_EASY_OPTION(CURLOPT_HEADERDATA, transfer);
     SG_EASY_OPTION(CURLOPT_NOSIGNAL, 1L);
     SG_EASY_OPTION(CURLOPT_CONNECTTIMEOUT_MS, 10000L);
     SG_EASY_OPTION(CURLOPT_TIMEOUT_MS, request->timeout_ms);
@@ -578,6 +678,9 @@ sg_network_get(SgNetwork *network, const SgNetworkRequest *request,
     SG_EASY_OPTION(CURLOPT_USERAGENT, "SwiftGet/" SG_VERSION_STRING);
     SG_EASY_OPTION(CURLOPT_ACCEPT_ENCODING, "identity");
     SG_EASY_OPTION(CURLOPT_HTTP_CONTENT_DECODING, 0L);
+    if (request->on_chunk != NULL) {
+        SG_EASY_OPTION(CURLOPT_HTTP_VERSION, (long) CURL_HTTP_VERSION_1_1);
+    }
 
 #if LIBCURL_VERSION_NUM >= 0x075500
     SG_EASY_OPTION(CURLOPT_PROTOCOLS_STR, "http,https");
@@ -632,6 +735,48 @@ sg_network_cancel(SgNetwork *network, SgTransferId id, GError **error)
     report_transfer(transfer, SG_TRANSFER_CANCELLED,
                     CURLE_ABORTED_BY_CALLBACK, "Transfer cancelled");
     network->busy = FALSE;
+    return TRUE;
+}
+
+gboolean
+sg_network_unpause(SgNetwork *network, SgTransferId id, GError **error)
+{
+    if (!can_mutate(network, error)) {
+        return FALSE;
+    }
+    SgTransfer *transfer = g_hash_table_lookup(network->transfers, &id);
+    if (transfer == NULL || !transfer->receive_paused) {
+        g_set_error_literal(error, SG_NETWORK_ERROR,
+                            SG_NETWORK_ERROR_INVALID_ARGUMENT,
+                            "Transfer is not paused");
+        return FALSE;
+    }
+
+    network->busy = TRUE;
+    transfer->receive_paused = FALSE;
+    CURLcode code = curl_easy_pause(transfer->easy, CURLPAUSE_CONT);
+    if (code != CURLE_OK) {
+        if (detach_transfer(network, transfer)) {
+            report_transfer(transfer,
+                            transfer->sink_error ? SG_TRANSFER_SINK_ERROR
+                                                 : SG_TRANSFER_NETWORK_ERROR,
+                            code, NULL);
+        }
+        network->busy = FALSE;
+        g_set_error(error, SG_NETWORK_ERROR, SG_NETWORK_ERROR_ENGINE,
+                    "Cannot resume receiving: %s", curl_easy_strerror(code));
+        return FALSE;
+    }
+    network->busy = FALSE;
+    /* Schedule a nonrecursive kick, even if curl's timer did not change. */
+    if (on_curl_timer(network->multi, 0, network) != 0) {
+        network->busy = TRUE;
+        fail_engine(network, "Cannot schedule receive resumption");
+        network->busy = FALSE;
+        g_set_error_literal(error, SG_NETWORK_ERROR, SG_NETWORK_ERROR_ENGINE,
+                            "Cannot schedule receive resumption");
+        return FALSE;
+    }
     return TRUE;
 }
 

@@ -29,11 +29,25 @@ typedef enum {
 } SgTransferStatus;
 
 typedef struct {
+    glong http_status;
+    gint64 content_length;    /* -1 when unknown */
+    gboolean identity_encoding;
+    gboolean has_content_range;
+} SgNetworkResponse;
+
+typedef enum {
+    SG_CHUNK_ACCEPT,
+    SG_CHUNK_PAUSE,
+    SG_CHUNK_ABORT
+} SgChunkAction;
+
+typedef struct {
     SgTransferStatus status;
     glong http_status;     /* 0 if no HTTP response was received */
     gint transport_code;   /* libcurl CURLcode as an integer */
     guint64 received_bytes; /* bytes accepted by the body callback */
     const gchar *message;  /* borrowed; valid only during completion */
+    SgNetworkResponse response;
 } SgTransferResult;
 
 /* Borrowed chunk; consume/copy all bytes before returning TRUE.
@@ -45,12 +59,24 @@ typedef gboolean (*SgNetworkDataFunc)(
 typedef void (*SgNetworkDoneFunc)(
     SgTransferId id, const SgTransferResult *result, gpointer user_data);
 
+/* Called once for a successful HTTP response, before any accepted body.
+ * Empty bodies are validated during completion. FALSE rejects the response. */
+typedef gboolean (*SgNetworkHeadersFunc)(
+    SgTransferId id, const SgNetworkResponse *response, gpointer user_data);
+
+/* ACCEPT consumes all bytes, PAUSE consumes none (curl replays the chunk),
+ * ABORT fails the transfer. Never call mutating network APIs in callbacks. */
+typedef SgChunkAction (*SgNetworkChunkFunc)(
+    SgTransferId id, const guint8 *data, gsize length, gpointer user_data);
+
 typedef struct {
     const gchar *url;
     glong timeout_ms;      /* 0 = no overall deadline; connect timeout still applies */
     SgNetworkDataFunc on_data;
     SgNetworkDoneFunc on_done; /* required */
     gpointer user_data;
+    SgNetworkHeadersFunc on_headers; /* optional */
+    SgNetworkChunkFunc on_chunk;     /* optional; mutually exclusive with on_data */
 } SgNetworkRequest;
 
 /*
@@ -73,6 +99,11 @@ SgTransferId sg_network_get(
 /* Cancellation completes synchronously on the owner thread.
  * Schedule an idle callback if cancellation is requested from a data callback. */
 gboolean sg_network_cancel(
+    SgNetwork *network, SgTransferId id, GError **error);
+
+/* Resume receiving after SG_CHUNK_PAUSE, on the owner thread, outside
+ * all network callbacks. The chunk callback can run before this returns. */
+gboolean sg_network_unpause(
     SgNetwork *network, SgTransferId id, GError **error);
 
 /* Owner-thread query; safe to call from a completion callback. */

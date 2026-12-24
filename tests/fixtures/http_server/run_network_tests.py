@@ -33,6 +33,29 @@ class FixtureHandler(BaseHTTPRequestHandler):
         try:
             if path == "/ok":
                 self.send_fixture(200, b"swiftget-fixture\n")
+            elif path == "/binary":
+                self.send_fixture(200, bytes(range(256)) * (4 * 1024 * 1024 // 256))
+            elif path == "/empty":
+                self.send_fixture(200, b"")
+            elif path == "/unknown":
+                self.send_response(200)
+                self.send_header("Connection", "close")
+                self.end_headers()
+                self.close_connection = True
+                self.wfile.write(b"unknown-size\n")
+                self.wfile.flush()
+            elif path == "/partial":
+                self.send_fixture(206, b"partial", Content_Range="bytes 0-6/100")
+            elif path == "/truncated":
+                self.send_response(200)
+                self.send_header("Content-Length", "100")
+                self.send_header("Connection", "close")
+                self.end_headers()
+                self.close_connection = True
+                self.wfile.write(b"short")
+                self.wfile.flush()
+            elif path == "/encoded":
+                self.send_fixture(200, b"fixture", Content_Encoding="gzip")
             elif path == "/redirect":
                 self.send_fixture(302, b"redirect-page", Location="/ok")
             elif path == "/blocked-redirect":
