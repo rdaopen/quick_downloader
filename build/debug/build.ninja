@@ -40,6 +40,283 @@ include CMakeFiles/rules.ninja
 # Logical path to working directory; prefix for absolute paths.
 
 cmake_ninja_workdir = /home/guest/dev/quick_downloader/build/debug/
+# =============================================================================
+# Object build statements for STATIC_LIBRARY target swiftget_core
+
+
+#############################################
+# Order-only phony target for swiftget_core
+
+build cmake_object_order_depends_target_swiftget_core: phony || .
+
+build CMakeFiles/swiftget_core.dir/src/core/sg_core.c.o: C_COMPILER__swiftget_core_unscanned_Debug /home/guest/dev/quick_downloader/src/core/sg_core.c || cmake_object_order_depends_target_swiftget_core
+  DEP_FILE = CMakeFiles/swiftget_core.dir/src/core/sg_core.c.o.d
+  FLAGS = -g -std=c17 -pthread -Wall -Wextra -Wpedantic -Wshadow -Wconversion -Wstrict-prototypes
+  INCLUDES = -I/home/guest/dev/quick_downloader/include -isystem /usr/include/glib-2.0 -isystem /usr/lib/x86_64-linux-gnu/glib-2.0/include -isystem /usr/include/sysprof-6 -isystem /usr/include/libmount -isystem /usr/include/blkid -isystem /usr/include/p11-kit-1 -isystem /usr/include/mit-krb5
+  OBJECT_DIR = CMakeFiles/swiftget_core.dir
+  OBJECT_FILE_DIR = CMakeFiles/swiftget_core.dir/src/core
+
+
+# =============================================================================
+# Link build statements for STATIC_LIBRARY target swiftget_core
+
+
+#############################################
+# Link the static library libswiftget.a
+
+build libswiftget.a: C_STATIC_LIBRARY_LINKER__swiftget_core_Debug CMakeFiles/swiftget_core.dir/src/core/sg_core.c.o
+  LANGUAGE_COMPILE_FLAGS = -g
+  OBJECT_DIR = CMakeFiles/swiftget_core.dir
+  POST_BUILD = :
+  PRE_LINK = :
+  TARGET_FILE = libswiftget.a
+  TARGET_PDB = swiftget.a.dbg
+
+# =============================================================================
+# Object build statements for EXECUTABLE target swiftget
+
+
+#############################################
+# Order-only phony target for swiftget
+
+build cmake_object_order_depends_target_swiftget: phony || cmake_object_order_depends_target_swiftget_core
+
+build CMakeFiles/swiftget.dir/src/ui/main.c.o: C_COMPILER__swiftget_unscanned_Debug /home/guest/dev/quick_downloader/src/ui/main.c || cmake_object_order_depends_target_swiftget
+  DEP_FILE = CMakeFiles/swiftget.dir/src/ui/main.c.o.d
+  FLAGS = -g -std=c17 -pthread -mfpmath=sse -msse -msse2 -Wall -Wextra -Wpedantic -Wshadow -Wconversion -Wstrict-prototypes
+  INCLUDES = -I/home/guest/dev/quick_downloader/include -isystem /usr/include/glib-2.0 -isystem /usr/lib/x86_64-linux-gnu/glib-2.0/include -isystem /usr/include/sysprof-6 -isystem /usr/include/libmount -isystem /usr/include/blkid -isystem /usr/include/gtk-4.0 -isystem /usr/include/pango-1.0 -isystem /usr/include/harfbuzz -isystem /usr/include/freetype2 -isystem /usr/include/libpng16 -isystem /usr/include/fribidi -isystem /usr/include/cairo -isystem /usr/include/pixman-1 -isystem /usr/include/gdk-pixbuf-2.0 -isystem /usr/include/webp -isystem /usr/include/graphene-1.0 -isystem /usr/lib/x86_64-linux-gnu/graphene-1.0/include
+  OBJECT_DIR = CMakeFiles/swiftget.dir
+  OBJECT_FILE_DIR = CMakeFiles/swiftget.dir/src/ui
+
+build CMakeFiles/swiftget.dir/src/ui/sg_application.c.o: C_COMPILER__swiftget_unscanned_Debug /home/guest/dev/quick_downloader/src/ui/sg_application.c || cmake_object_order_depends_target_swiftget
+  DEP_FILE = CMakeFiles/swiftget.dir/src/ui/sg_application.c.o.d
+  FLAGS = -g -std=c17 -pthread -mfpmath=sse -msse -msse2 -Wall -Wextra -Wpedantic -Wshadow -Wconversion -Wstrict-prototypes
+  INCLUDES = -I/home/guest/dev/quick_downloader/include -isystem /usr/include/glib-2.0 -isystem /usr/lib/x86_64-linux-gnu/glib-2.0/include -isystem /usr/include/sysprof-6 -isystem /usr/include/libmount -isystem /usr/include/blkid -isystem /usr/include/gtk-4.0 -isystem /usr/include/pango-1.0 -isystem /usr/include/harfbuzz -isystem /usr/include/freetype2 -isystem /usr/include/libpng16 -isystem /usr/include/fribidi -isystem /usr/include/cairo -isystem /usr/include/pixman-1 -isystem /usr/include/gdk-pixbuf-2.0 -isystem /usr/include/webp -isystem /usr/include/graphene-1.0 -isystem /usr/lib/x86_64-linux-gnu/graphene-1.0/include
+  OBJECT_DIR = CMakeFiles/swiftget.dir
+  OBJECT_FILE_DIR = CMakeFiles/swiftget.dir/src/ui
+
+
+# =============================================================================
+# Link build statements for EXECUTABLE target swiftget
+
+
+#############################################
+# Link the executable swiftget
+
+build swiftget: C_EXECUTABLE_LINKER__swiftget_Debug CMakeFiles/swiftget.dir/src/ui/main.c.o CMakeFiles/swiftget.dir/src/ui/sg_application.c.o | libswiftget.a /usr/lib/x86_64-linux-gnu/libcurl.so /usr/lib/x86_64-linux-gnu/libsqlite3.so /usr/lib/x86_64-linux-gnu/libgtk-4.so /usr/lib/x86_64-linux-gnu/libpangocairo-1.0.so /usr/lib/x86_64-linux-gnu/libpango-1.0.so /usr/lib/x86_64-linux-gnu/libharfbuzz.so /usr/lib/x86_64-linux-gnu/libgdk_pixbuf-2.0.so /usr/lib/x86_64-linux-gnu/libcairo-gobject.so /usr/lib/x86_64-linux-gnu/libcairo.so /usr/lib/x86_64-linux-gnu/libvulkan.so /usr/lib/x86_64-linux-gnu/libgraphene-1.0.so /usr/lib/x86_64-linux-gnu/libgio-2.0.so /usr/lib/x86_64-linux-gnu/libgobject-2.0.so /usr/lib/x86_64-linux-gnu/libglib-2.0.so || libswiftget.a
+  DEP_FILE = CMakeFiles/swiftget.dir/link.d
+  FLAGS = -g
+  LINK_FLAGS = -Wl,--dependency-file=CMakeFiles/swiftget.dir/link.d
+  LINK_LIBRARIES = libswiftget.a  /usr/lib/x86_64-linux-gnu/libcurl.so  /usr/lib/x86_64-linux-gnu/libsqlite3.so  /usr/lib/x86_64-linux-gnu/libgtk-4.so  /usr/lib/x86_64-linux-gnu/libpangocairo-1.0.so  /usr/lib/x86_64-linux-gnu/libpango-1.0.so  /usr/lib/x86_64-linux-gnu/libharfbuzz.so  /usr/lib/x86_64-linux-gnu/libgdk_pixbuf-2.0.so  /usr/lib/x86_64-linux-gnu/libcairo-gobject.so  /usr/lib/x86_64-linux-gnu/libcairo.so  /usr/lib/x86_64-linux-gnu/libvulkan.so  /usr/lib/x86_64-linux-gnu/libgraphene-1.0.so  /usr/lib/x86_64-linux-gnu/libgio-2.0.so  /usr/lib/x86_64-linux-gnu/libgobject-2.0.so  /usr/lib/x86_64-linux-gnu/libglib-2.0.so
+  OBJECT_DIR = CMakeFiles/swiftget.dir
+  POST_BUILD = :
+  PRE_LINK = :
+  TARGET_FILE = swiftget
+  TARGET_PDB = swiftget.dbg
+
+
+#############################################
+# Utility command for Experimental
+
+build Experimental: phony CMakeFiles/Experimental
+
+
+#############################################
+# Utility command for Nightly
+
+build Nightly: phony CMakeFiles/Nightly
+
+
+#############################################
+# Utility command for Continuous
+
+build Continuous: phony CMakeFiles/Continuous
+
+
+#############################################
+# Utility command for NightlyMemoryCheck
+
+build NightlyMemoryCheck: phony CMakeFiles/NightlyMemoryCheck
+
+
+#############################################
+# Utility command for NightlyStart
+
+build NightlyStart: phony CMakeFiles/NightlyStart
+
+
+#############################################
+# Utility command for NightlyUpdate
+
+build NightlyUpdate: phony CMakeFiles/NightlyUpdate
+
+
+#############################################
+# Utility command for NightlyConfigure
+
+build NightlyConfigure: phony CMakeFiles/NightlyConfigure
+
+
+#############################################
+# Utility command for NightlyBuild
+
+build NightlyBuild: phony CMakeFiles/NightlyBuild
+
+
+#############################################
+# Utility command for NightlyTest
+
+build NightlyTest: phony CMakeFiles/NightlyTest
+
+
+#############################################
+# Utility command for NightlyCoverage
+
+build NightlyCoverage: phony CMakeFiles/NightlyCoverage
+
+
+#############################################
+# Utility command for NightlyMemCheck
+
+build NightlyMemCheck: phony CMakeFiles/NightlyMemCheck
+
+
+#############################################
+# Utility command for NightlySubmit
+
+build NightlySubmit: phony CMakeFiles/NightlySubmit
+
+
+#############################################
+# Utility command for ExperimentalStart
+
+build ExperimentalStart: phony CMakeFiles/ExperimentalStart
+
+
+#############################################
+# Utility command for ExperimentalUpdate
+
+build ExperimentalUpdate: phony CMakeFiles/ExperimentalUpdate
+
+
+#############################################
+# Utility command for ExperimentalConfigure
+
+build ExperimentalConfigure: phony CMakeFiles/ExperimentalConfigure
+
+
+#############################################
+# Utility command for ExperimentalBuild
+
+build ExperimentalBuild: phony CMakeFiles/ExperimentalBuild
+
+
+#############################################
+# Utility command for ExperimentalTest
+
+build ExperimentalTest: phony CMakeFiles/ExperimentalTest
+
+
+#############################################
+# Utility command for ExperimentalCoverage
+
+build ExperimentalCoverage: phony CMakeFiles/ExperimentalCoverage
+
+
+#############################################
+# Utility command for ExperimentalMemCheck
+
+build ExperimentalMemCheck: phony CMakeFiles/ExperimentalMemCheck
+
+
+#############################################
+# Utility command for ExperimentalSubmit
+
+build ExperimentalSubmit: phony CMakeFiles/ExperimentalSubmit
+
+
+#############################################
+# Utility command for ContinuousStart
+
+build ContinuousStart: phony CMakeFiles/ContinuousStart
+
+
+#############################################
+# Utility command for ContinuousUpdate
+
+build ContinuousUpdate: phony CMakeFiles/ContinuousUpdate
+
+
+#############################################
+# Utility command for ContinuousConfigure
+
+build ContinuousConfigure: phony CMakeFiles/ContinuousConfigure
+
+
+#############################################
+# Utility command for ContinuousBuild
+
+build ContinuousBuild: phony CMakeFiles/ContinuousBuild
+
+
+#############################################
+# Utility command for ContinuousTest
+
+build ContinuousTest: phony CMakeFiles/ContinuousTest
+
+
+#############################################
+# Utility command for ContinuousCoverage
+
+build ContinuousCoverage: phony CMakeFiles/ContinuousCoverage
+
+
+#############################################
+# Utility command for ContinuousMemCheck
+
+build ContinuousMemCheck: phony CMakeFiles/ContinuousMemCheck
+
+
+#############################################
+# Utility command for ContinuousSubmit
+
+build ContinuousSubmit: phony CMakeFiles/ContinuousSubmit
+
+# =============================================================================
+# Object build statements for EXECUTABLE target test_core
+
+
+#############################################
+# Order-only phony target for test_core
+
+build cmake_object_order_depends_target_test_core: phony || cmake_object_order_depends_target_swiftget_core
+
+build CMakeFiles/test_core.dir/tests/test_core.c.o: C_COMPILER__test_core_unscanned_Debug /home/guest/dev/quick_downloader/tests/test_core.c || cmake_object_order_depends_target_test_core
+  DEP_FILE = CMakeFiles/test_core.dir/tests/test_core.c.o.d
+  FLAGS = -g -std=c17 -pthread -Wall -Wextra -Wpedantic -Wshadow -Wconversion -Wstrict-prototypes
+  INCLUDES = -I/home/guest/dev/quick_downloader/include -isystem /usr/include/glib-2.0 -isystem /usr/lib/x86_64-linux-gnu/glib-2.0/include -isystem /usr/include/sysprof-6 -isystem /usr/include/libmount -isystem /usr/include/blkid
+  OBJECT_DIR = CMakeFiles/test_core.dir
+  OBJECT_FILE_DIR = CMakeFiles/test_core.dir/tests
+
+
+# =============================================================================
+# Link build statements for EXECUTABLE target test_core
+
+
+#############################################
+# Link the executable test_core
+
+build test_core: C_EXECUTABLE_LINKER__test_core_Debug CMakeFiles/test_core.dir/tests/test_core.c.o | libswiftget.a /usr/lib/x86_64-linux-gnu/libgio-2.0.so /usr/lib/x86_64-linux-gnu/libgobject-2.0.so /usr/lib/x86_64-linux-gnu/libglib-2.0.so /usr/lib/x86_64-linux-gnu/libcurl.so /usr/lib/x86_64-linux-gnu/libsqlite3.so || libswiftget.a
+  DEP_FILE = CMakeFiles/test_core.dir/link.d
+  FLAGS = -g
+  LINK_FLAGS = -Wl,--dependency-file=CMakeFiles/test_core.dir/link.d
+  LINK_LIBRARIES = libswiftget.a  /usr/lib/x86_64-linux-gnu/libgio-2.0.so  /usr/lib/x86_64-linux-gnu/libgobject-2.0.so  /usr/lib/x86_64-linux-gnu/libglib-2.0.so  /usr/lib/x86_64-linux-gnu/libcurl.so  /usr/lib/x86_64-linux-gnu/libsqlite3.so
+  OBJECT_DIR = CMakeFiles/test_core.dir
+  POST_BUILD = :
+  PRE_LINK = :
+  TARGET_FILE = test_core
+  TARGET_PDB = test_core.dbg
+
 
 #############################################
 # Utility command for test
@@ -75,350 +352,234 @@ build CMakeFiles/rebuild_cache.util: CUSTOM_COMMAND
 
 build rebuild_cache: phony CMakeFiles/rebuild_cache.util
 
-# =============================================================================
-# Write statements declared in CMakeLists.txt:
-# /home/guest/dev/quick_downloader/CMakeLists.txt
-# =============================================================================
-
-# =============================================================================
-# Object build statements for STATIC_LIBRARY target swiftget_core
-
 
 #############################################
-# Order-only phony target for swiftget_core
+# Custom command for CMakeFiles/Experimental
 
-build cmake_object_order_depends_target_swiftget_core: phony || .
-
-build src/CMakeFiles/swiftget_core.dir/common/sg_types.c.o: C_COMPILER__swiftget_core_unscanned_Debug /home/guest/dev/quick_downloader/src/common/sg_types.c || cmake_object_order_depends_target_swiftget_core
-  DEP_FILE = src/CMakeFiles/swiftget_core.dir/common/sg_types.c.o.d
-  FLAGS = -g -std=c17 -pthread -Wall -Wextra -Wpedantic
-  INCLUDES = -I/home/guest/dev/quick_downloader/include -I/home/guest/dev/quick_downloader/src -isystem /usr/include/glib-2.0 -isystem /usr/lib/x86_64-linux-gnu/glib-2.0/include -isystem /usr/include/sysprof-6 -isystem /usr/include/libmount -isystem /usr/include/blkid
-  OBJECT_DIR = src/CMakeFiles/swiftget_core.dir
-  OBJECT_FILE_DIR = src/CMakeFiles/swiftget_core.dir/common
-
-build src/CMakeFiles/swiftget_core.dir/common/sg_error.c.o: C_COMPILER__swiftget_core_unscanned_Debug /home/guest/dev/quick_downloader/src/common/sg_error.c || cmake_object_order_depends_target_swiftget_core
-  DEP_FILE = src/CMakeFiles/swiftget_core.dir/common/sg_error.c.o.d
-  FLAGS = -g -std=c17 -pthread -Wall -Wextra -Wpedantic
-  INCLUDES = -I/home/guest/dev/quick_downloader/include -I/home/guest/dev/quick_downloader/src -isystem /usr/include/glib-2.0 -isystem /usr/lib/x86_64-linux-gnu/glib-2.0/include -isystem /usr/include/sysprof-6 -isystem /usr/include/libmount -isystem /usr/include/blkid
-  OBJECT_DIR = src/CMakeFiles/swiftget_core.dir
-  OBJECT_FILE_DIR = src/CMakeFiles/swiftget_core.dir/common
-
-build src/CMakeFiles/swiftget_core.dir/common/sg_logging.c.o: C_COMPILER__swiftget_core_unscanned_Debug /home/guest/dev/quick_downloader/src/common/sg_logging.c || cmake_object_order_depends_target_swiftget_core
-  DEP_FILE = src/CMakeFiles/swiftget_core.dir/common/sg_logging.c.o.d
-  FLAGS = -g -std=c17 -pthread -Wall -Wextra -Wpedantic
-  INCLUDES = -I/home/guest/dev/quick_downloader/include -I/home/guest/dev/quick_downloader/src -isystem /usr/include/glib-2.0 -isystem /usr/lib/x86_64-linux-gnu/glib-2.0/include -isystem /usr/include/sysprof-6 -isystem /usr/include/libmount -isystem /usr/include/blkid
-  OBJECT_DIR = src/CMakeFiles/swiftget_core.dir
-  OBJECT_FILE_DIR = src/CMakeFiles/swiftget_core.dir/common
-
-build src/CMakeFiles/swiftget_core.dir/core/sg_application.c.o: C_COMPILER__swiftget_core_unscanned_Debug /home/guest/dev/quick_downloader/src/core/sg_application.c || cmake_object_order_depends_target_swiftget_core
-  DEP_FILE = src/CMakeFiles/swiftget_core.dir/core/sg_application.c.o.d
-  FLAGS = -g -std=c17 -pthread -Wall -Wextra -Wpedantic
-  INCLUDES = -I/home/guest/dev/quick_downloader/include -I/home/guest/dev/quick_downloader/src -isystem /usr/include/glib-2.0 -isystem /usr/lib/x86_64-linux-gnu/glib-2.0/include -isystem /usr/include/sysprof-6 -isystem /usr/include/libmount -isystem /usr/include/blkid
-  OBJECT_DIR = src/CMakeFiles/swiftget_core.dir
-  OBJECT_FILE_DIR = src/CMakeFiles/swiftget_core.dir/core
-
-build src/CMakeFiles/swiftget_core.dir/core/sg_events.c.o: C_COMPILER__swiftget_core_unscanned_Debug /home/guest/dev/quick_downloader/src/core/sg_events.c || cmake_object_order_depends_target_swiftget_core
-  DEP_FILE = src/CMakeFiles/swiftget_core.dir/core/sg_events.c.o.d
-  FLAGS = -g -std=c17 -pthread -Wall -Wextra -Wpedantic
-  INCLUDES = -I/home/guest/dev/quick_downloader/include -I/home/guest/dev/quick_downloader/src -isystem /usr/include/glib-2.0 -isystem /usr/lib/x86_64-linux-gnu/glib-2.0/include -isystem /usr/include/sysprof-6 -isystem /usr/include/libmount -isystem /usr/include/blkid
-  OBJECT_DIR = src/CMakeFiles/swiftget_core.dir
-  OBJECT_FILE_DIR = src/CMakeFiles/swiftget_core.dir/core
-
-build src/CMakeFiles/swiftget_core.dir/core/sg_config.c.o: C_COMPILER__swiftget_core_unscanned_Debug /home/guest/dev/quick_downloader/src/core/sg_config.c || cmake_object_order_depends_target_swiftget_core
-  DEP_FILE = src/CMakeFiles/swiftget_core.dir/core/sg_config.c.o.d
-  FLAGS = -g -std=c17 -pthread -Wall -Wextra -Wpedantic
-  INCLUDES = -I/home/guest/dev/quick_downloader/include -I/home/guest/dev/quick_downloader/src -isystem /usr/include/glib-2.0 -isystem /usr/lib/x86_64-linux-gnu/glib-2.0/include -isystem /usr/include/sysprof-6 -isystem /usr/include/libmount -isystem /usr/include/blkid
-  OBJECT_DIR = src/CMakeFiles/swiftget_core.dir
-  OBJECT_FILE_DIR = src/CMakeFiles/swiftget_core.dir/core
-
-build src/CMakeFiles/swiftget_core.dir/core/sg_lifecycle.c.o: C_COMPILER__swiftget_core_unscanned_Debug /home/guest/dev/quick_downloader/src/core/sg_lifecycle.c || cmake_object_order_depends_target_swiftget_core
-  DEP_FILE = src/CMakeFiles/swiftget_core.dir/core/sg_lifecycle.c.o.d
-  FLAGS = -g -std=c17 -pthread -Wall -Wextra -Wpedantic
-  INCLUDES = -I/home/guest/dev/quick_downloader/include -I/home/guest/dev/quick_downloader/src -isystem /usr/include/glib-2.0 -isystem /usr/lib/x86_64-linux-gnu/glib-2.0/include -isystem /usr/include/sysprof-6 -isystem /usr/include/libmount -isystem /usr/include/blkid
-  OBJECT_DIR = src/CMakeFiles/swiftget_core.dir
-  OBJECT_FILE_DIR = src/CMakeFiles/swiftget_core.dir/core
-
-build src/CMakeFiles/swiftget_core.dir/network/sg_http.c.o: C_COMPILER__swiftget_core_unscanned_Debug /home/guest/dev/quick_downloader/src/network/sg_http.c || cmake_object_order_depends_target_swiftget_core
-  DEP_FILE = src/CMakeFiles/swiftget_core.dir/network/sg_http.c.o.d
-  FLAGS = -g -std=c17 -pthread -Wall -Wextra -Wpedantic
-  INCLUDES = -I/home/guest/dev/quick_downloader/include -I/home/guest/dev/quick_downloader/src -isystem /usr/include/glib-2.0 -isystem /usr/lib/x86_64-linux-gnu/glib-2.0/include -isystem /usr/include/sysprof-6 -isystem /usr/include/libmount -isystem /usr/include/blkid
-  OBJECT_DIR = src/CMakeFiles/swiftget_core.dir
-  OBJECT_FILE_DIR = src/CMakeFiles/swiftget_core.dir/network
-
-build src/CMakeFiles/swiftget_core.dir/network/sg_curl_loop.c.o: C_COMPILER__swiftget_core_unscanned_Debug /home/guest/dev/quick_downloader/src/network/sg_curl_loop.c || cmake_object_order_depends_target_swiftget_core
-  DEP_FILE = src/CMakeFiles/swiftget_core.dir/network/sg_curl_loop.c.o.d
-  FLAGS = -g -std=c17 -pthread -Wall -Wextra -Wpedantic
-  INCLUDES = -I/home/guest/dev/quick_downloader/include -I/home/guest/dev/quick_downloader/src -isystem /usr/include/glib-2.0 -isystem /usr/lib/x86_64-linux-gnu/glib-2.0/include -isystem /usr/include/sysprof-6 -isystem /usr/include/libmount -isystem /usr/include/blkid
-  OBJECT_DIR = src/CMakeFiles/swiftget_core.dir
-  OBJECT_FILE_DIR = src/CMakeFiles/swiftget_core.dir/network
-
-build src/CMakeFiles/swiftget_core.dir/network/sg_headers.c.o: C_COMPILER__swiftget_core_unscanned_Debug /home/guest/dev/quick_downloader/src/network/sg_headers.c || cmake_object_order_depends_target_swiftget_core
-  DEP_FILE = src/CMakeFiles/swiftget_core.dir/network/sg_headers.c.o.d
-  FLAGS = -g -std=c17 -pthread -Wall -Wextra -Wpedantic
-  INCLUDES = -I/home/guest/dev/quick_downloader/include -I/home/guest/dev/quick_downloader/src -isystem /usr/include/glib-2.0 -isystem /usr/lib/x86_64-linux-gnu/glib-2.0/include -isystem /usr/include/sysprof-6 -isystem /usr/include/libmount -isystem /usr/include/blkid
-  OBJECT_DIR = src/CMakeFiles/swiftget_core.dir
-  OBJECT_FILE_DIR = src/CMakeFiles/swiftget_core.dir/network
-
-build src/CMakeFiles/swiftget_core.dir/download/sg_download.c.o: C_COMPILER__swiftget_core_unscanned_Debug /home/guest/dev/quick_downloader/src/download/sg_download.c || cmake_object_order_depends_target_swiftget_core
-  DEP_FILE = src/CMakeFiles/swiftget_core.dir/download/sg_download.c.o.d
-  FLAGS = -g -std=c17 -pthread -Wall -Wextra -Wpedantic
-  INCLUDES = -I/home/guest/dev/quick_downloader/include -I/home/guest/dev/quick_downloader/src -isystem /usr/include/glib-2.0 -isystem /usr/lib/x86_64-linux-gnu/glib-2.0/include -isystem /usr/include/sysprof-6 -isystem /usr/include/libmount -isystem /usr/include/blkid
-  OBJECT_DIR = src/CMakeFiles/swiftget_core.dir
-  OBJECT_FILE_DIR = src/CMakeFiles/swiftget_core.dir/download
-
-build src/CMakeFiles/swiftget_core.dir/download/sg_segment.c.o: C_COMPILER__swiftget_core_unscanned_Debug /home/guest/dev/quick_downloader/src/download/sg_segment.c || cmake_object_order_depends_target_swiftget_core
-  DEP_FILE = src/CMakeFiles/swiftget_core.dir/download/sg_segment.c.o.d
-  FLAGS = -g -std=c17 -pthread -Wall -Wextra -Wpedantic
-  INCLUDES = -I/home/guest/dev/quick_downloader/include -I/home/guest/dev/quick_downloader/src -isystem /usr/include/glib-2.0 -isystem /usr/lib/x86_64-linux-gnu/glib-2.0/include -isystem /usr/include/sysprof-6 -isystem /usr/include/libmount -isystem /usr/include/blkid
-  OBJECT_DIR = src/CMakeFiles/swiftget_core.dir
-  OBJECT_FILE_DIR = src/CMakeFiles/swiftget_core.dir/download
-
-build src/CMakeFiles/swiftget_core.dir/download/sg_resume.c.o: C_COMPILER__swiftget_core_unscanned_Debug /home/guest/dev/quick_downloader/src/download/sg_resume.c || cmake_object_order_depends_target_swiftget_core
-  DEP_FILE = src/CMakeFiles/swiftget_core.dir/download/sg_resume.c.o.d
-  FLAGS = -g -std=c17 -pthread -Wall -Wextra -Wpedantic
-  INCLUDES = -I/home/guest/dev/quick_downloader/include -I/home/guest/dev/quick_downloader/src -isystem /usr/include/glib-2.0 -isystem /usr/lib/x86_64-linux-gnu/glib-2.0/include -isystem /usr/include/sysprof-6 -isystem /usr/include/libmount -isystem /usr/include/blkid
-  OBJECT_DIR = src/CMakeFiles/swiftget_core.dir
-  OBJECT_FILE_DIR = src/CMakeFiles/swiftget_core.dir/download
-
-build src/CMakeFiles/swiftget_core.dir/download/sg_retry.c.o: C_COMPILER__swiftget_core_unscanned_Debug /home/guest/dev/quick_downloader/src/download/sg_retry.c || cmake_object_order_depends_target_swiftget_core
-  DEP_FILE = src/CMakeFiles/swiftget_core.dir/download/sg_retry.c.o.d
-  FLAGS = -g -std=c17 -pthread -Wall -Wextra -Wpedantic
-  INCLUDES = -I/home/guest/dev/quick_downloader/include -I/home/guest/dev/quick_downloader/src -isystem /usr/include/glib-2.0 -isystem /usr/lib/x86_64-linux-gnu/glib-2.0/include -isystem /usr/include/sysprof-6 -isystem /usr/include/libmount -isystem /usr/include/blkid
-  OBJECT_DIR = src/CMakeFiles/swiftget_core.dir
-  OBJECT_FILE_DIR = src/CMakeFiles/swiftget_core.dir/download
-
-build src/CMakeFiles/swiftget_core.dir/download/sg_progress.c.o: C_COMPILER__swiftget_core_unscanned_Debug /home/guest/dev/quick_downloader/src/download/sg_progress.c || cmake_object_order_depends_target_swiftget_core
-  DEP_FILE = src/CMakeFiles/swiftget_core.dir/download/sg_progress.c.o.d
-  FLAGS = -g -std=c17 -pthread -Wall -Wextra -Wpedantic
-  INCLUDES = -I/home/guest/dev/quick_downloader/include -I/home/guest/dev/quick_downloader/src -isystem /usr/include/glib-2.0 -isystem /usr/lib/x86_64-linux-gnu/glib-2.0/include -isystem /usr/include/sysprof-6 -isystem /usr/include/libmount -isystem /usr/include/blkid
-  OBJECT_DIR = src/CMakeFiles/swiftget_core.dir
-  OBJECT_FILE_DIR = src/CMakeFiles/swiftget_core.dir/download
-
-build src/CMakeFiles/swiftget_core.dir/download/sg_state.c.o: C_COMPILER__swiftget_core_unscanned_Debug /home/guest/dev/quick_downloader/src/download/sg_state.c || cmake_object_order_depends_target_swiftget_core
-  DEP_FILE = src/CMakeFiles/swiftget_core.dir/download/sg_state.c.o.d
-  FLAGS = -g -std=c17 -pthread -Wall -Wextra -Wpedantic
-  INCLUDES = -I/home/guest/dev/quick_downloader/include -I/home/guest/dev/quick_downloader/src -isystem /usr/include/glib-2.0 -isystem /usr/lib/x86_64-linux-gnu/glib-2.0/include -isystem /usr/include/sysprof-6 -isystem /usr/include/libmount -isystem /usr/include/blkid
-  OBJECT_DIR = src/CMakeFiles/swiftget_core.dir
-  OBJECT_FILE_DIR = src/CMakeFiles/swiftget_core.dir/download
-
-build src/CMakeFiles/swiftget_core.dir/queue/sg_queue.c.o: C_COMPILER__swiftget_core_unscanned_Debug /home/guest/dev/quick_downloader/src/queue/sg_queue.c || cmake_object_order_depends_target_swiftget_core
-  DEP_FILE = src/CMakeFiles/swiftget_core.dir/queue/sg_queue.c.o.d
-  FLAGS = -g -std=c17 -pthread -Wall -Wextra -Wpedantic
-  INCLUDES = -I/home/guest/dev/quick_downloader/include -I/home/guest/dev/quick_downloader/src -isystem /usr/include/glib-2.0 -isystem /usr/lib/x86_64-linux-gnu/glib-2.0/include -isystem /usr/include/sysprof-6 -isystem /usr/include/libmount -isystem /usr/include/blkid
-  OBJECT_DIR = src/CMakeFiles/swiftget_core.dir
-  OBJECT_FILE_DIR = src/CMakeFiles/swiftget_core.dir/queue
-
-build src/CMakeFiles/swiftget_core.dir/queue/sg_scheduler.c.o: C_COMPILER__swiftget_core_unscanned_Debug /home/guest/dev/quick_downloader/src/queue/sg_scheduler.c || cmake_object_order_depends_target_swiftget_core
-  DEP_FILE = src/CMakeFiles/swiftget_core.dir/queue/sg_scheduler.c.o.d
-  FLAGS = -g -std=c17 -pthread -Wall -Wextra -Wpedantic
-  INCLUDES = -I/home/guest/dev/quick_downloader/include -I/home/guest/dev/quick_downloader/src -isystem /usr/include/glib-2.0 -isystem /usr/lib/x86_64-linux-gnu/glib-2.0/include -isystem /usr/include/sysprof-6 -isystem /usr/include/libmount -isystem /usr/include/blkid
-  OBJECT_DIR = src/CMakeFiles/swiftget_core.dir
-  OBJECT_FILE_DIR = src/CMakeFiles/swiftget_core.dir/queue
-
-build src/CMakeFiles/swiftget_core.dir/storage/sg_database.c.o: C_COMPILER__swiftget_core_unscanned_Debug /home/guest/dev/quick_downloader/src/storage/sg_database.c || cmake_object_order_depends_target_swiftget_core
-  DEP_FILE = src/CMakeFiles/swiftget_core.dir/storage/sg_database.c.o.d
-  FLAGS = -g -std=c17 -pthread -Wall -Wextra -Wpedantic
-  INCLUDES = -I/home/guest/dev/quick_downloader/include -I/home/guest/dev/quick_downloader/src -isystem /usr/include/glib-2.0 -isystem /usr/lib/x86_64-linux-gnu/glib-2.0/include -isystem /usr/include/sysprof-6 -isystem /usr/include/libmount -isystem /usr/include/blkid
-  OBJECT_DIR = src/CMakeFiles/swiftget_core.dir
-  OBJECT_FILE_DIR = src/CMakeFiles/swiftget_core.dir/storage
-
-build src/CMakeFiles/swiftget_core.dir/storage/sg_migrations.c.o: C_COMPILER__swiftget_core_unscanned_Debug /home/guest/dev/quick_downloader/src/storage/sg_migrations.c || cmake_object_order_depends_target_swiftget_core
-  DEP_FILE = src/CMakeFiles/swiftget_core.dir/storage/sg_migrations.c.o.d
-  FLAGS = -g -std=c17 -pthread -Wall -Wextra -Wpedantic
-  INCLUDES = -I/home/guest/dev/quick_downloader/include -I/home/guest/dev/quick_downloader/src -isystem /usr/include/glib-2.0 -isystem /usr/lib/x86_64-linux-gnu/glib-2.0/include -isystem /usr/include/sysprof-6 -isystem /usr/include/libmount -isystem /usr/include/blkid
-  OBJECT_DIR = src/CMakeFiles/swiftget_core.dir
-  OBJECT_FILE_DIR = src/CMakeFiles/swiftget_core.dir/storage
-
-build src/CMakeFiles/swiftget_core.dir/storage/sg_repository.c.o: C_COMPILER__swiftget_core_unscanned_Debug /home/guest/dev/quick_downloader/src/storage/sg_repository.c || cmake_object_order_depends_target_swiftget_core
-  DEP_FILE = src/CMakeFiles/swiftget_core.dir/storage/sg_repository.c.o.d
-  FLAGS = -g -std=c17 -pthread -Wall -Wextra -Wpedantic
-  INCLUDES = -I/home/guest/dev/quick_downloader/include -I/home/guest/dev/quick_downloader/src -isystem /usr/include/glib-2.0 -isystem /usr/lib/x86_64-linux-gnu/glib-2.0/include -isystem /usr/include/sysprof-6 -isystem /usr/include/libmount -isystem /usr/include/blkid
-  OBJECT_DIR = src/CMakeFiles/swiftget_core.dir
-  OBJECT_FILE_DIR = src/CMakeFiles/swiftget_core.dir/storage
-
-build src/CMakeFiles/swiftget_core.dir/storage/sg_file_writer.c.o: C_COMPILER__swiftget_core_unscanned_Debug /home/guest/dev/quick_downloader/src/storage/sg_file_writer.c || cmake_object_order_depends_target_swiftget_core
-  DEP_FILE = src/CMakeFiles/swiftget_core.dir/storage/sg_file_writer.c.o.d
-  FLAGS = -g -std=c17 -pthread -Wall -Wextra -Wpedantic
-  INCLUDES = -I/home/guest/dev/quick_downloader/include -I/home/guest/dev/quick_downloader/src -isystem /usr/include/glib-2.0 -isystem /usr/lib/x86_64-linux-gnu/glib-2.0/include -isystem /usr/include/sysprof-6 -isystem /usr/include/libmount -isystem /usr/include/blkid
-  OBJECT_DIR = src/CMakeFiles/swiftget_core.dir
-  OBJECT_FILE_DIR = src/CMakeFiles/swiftget_core.dir/storage
-
-
-# =============================================================================
-# Link build statements for STATIC_LIBRARY target swiftget_core
-
-
-#############################################
-# Link the static library src/libswiftget_core.a
-
-build src/libswiftget_core.a: C_STATIC_LIBRARY_LINKER__swiftget_core_Debug src/CMakeFiles/swiftget_core.dir/common/sg_types.c.o src/CMakeFiles/swiftget_core.dir/common/sg_error.c.o src/CMakeFiles/swiftget_core.dir/common/sg_logging.c.o src/CMakeFiles/swiftget_core.dir/core/sg_application.c.o src/CMakeFiles/swiftget_core.dir/core/sg_events.c.o src/CMakeFiles/swiftget_core.dir/core/sg_config.c.o src/CMakeFiles/swiftget_core.dir/core/sg_lifecycle.c.o src/CMakeFiles/swiftget_core.dir/network/sg_http.c.o src/CMakeFiles/swiftget_core.dir/network/sg_curl_loop.c.o src/CMakeFiles/swiftget_core.dir/network/sg_headers.c.o src/CMakeFiles/swiftget_core.dir/download/sg_download.c.o src/CMakeFiles/swiftget_core.dir/download/sg_segment.c.o src/CMakeFiles/swiftget_core.dir/download/sg_resume.c.o src/CMakeFiles/swiftget_core.dir/download/sg_retry.c.o src/CMakeFiles/swiftget_core.dir/download/sg_progress.c.o src/CMakeFiles/swiftget_core.dir/download/sg_state.c.o src/CMakeFiles/swiftget_core.dir/queue/sg_queue.c.o src/CMakeFiles/swiftget_core.dir/queue/sg_scheduler.c.o src/CMakeFiles/swiftget_core.dir/storage/sg_database.c.o src/CMakeFiles/swiftget_core.dir/storage/sg_migrations.c.o src/CMakeFiles/swiftget_core.dir/storage/sg_repository.c.o src/CMakeFiles/swiftget_core.dir/storage/sg_file_writer.c.o
-  LANGUAGE_COMPILE_FLAGS = -g
-  OBJECT_DIR = src/CMakeFiles/swiftget_core.dir
-  POST_BUILD = :
-  PRE_LINK = :
-  TARGET_FILE = src/libswiftget_core.a
-  TARGET_PDB = swiftget_core.a.dbg
-
-# =============================================================================
-# Object build statements for EXECUTABLE target swiftget
-
-
-#############################################
-# Order-only phony target for swiftget
-
-build cmake_object_order_depends_target_swiftget: phony || cmake_object_order_depends_target_swiftget_core
-
-build src/CMakeFiles/swiftget.dir/main.c.o: C_COMPILER__swiftget_unscanned_Debug /home/guest/dev/quick_downloader/src/main.c || cmake_object_order_depends_target_swiftget
-  DEP_FILE = src/CMakeFiles/swiftget.dir/main.c.o.d
-  FLAGS = -g -std=c17 -pthread -Wall -Wextra -Wpedantic -mfpmath=sse -msse -msse2
-  INCLUDES = -I/home/guest/dev/quick_downloader/include -isystem /usr/include/glib-2.0 -isystem /usr/lib/x86_64-linux-gnu/glib-2.0/include -isystem /usr/include/sysprof-6 -isystem /usr/include/libmount -isystem /usr/include/blkid -isystem /usr/include/gtk-4.0 -isystem /usr/include/pango-1.0 -isystem /usr/include/harfbuzz -isystem /usr/include/freetype2 -isystem /usr/include/libpng16 -isystem /usr/include/fribidi -isystem /usr/include/cairo -isystem /usr/include/pixman-1 -isystem /usr/include/gdk-pixbuf-2.0 -isystem /usr/include/webp -isystem /usr/include/graphene-1.0 -isystem /usr/lib/x86_64-linux-gnu/graphene-1.0/include
-  OBJECT_DIR = src/CMakeFiles/swiftget.dir
-  OBJECT_FILE_DIR = src/CMakeFiles/swiftget.dir
-
-build src/CMakeFiles/swiftget.dir/ui/sg_main_window.c.o: C_COMPILER__swiftget_unscanned_Debug /home/guest/dev/quick_downloader/src/ui/sg_main_window.c || cmake_object_order_depends_target_swiftget
-  DEP_FILE = src/CMakeFiles/swiftget.dir/ui/sg_main_window.c.o.d
-  FLAGS = -g -std=c17 -pthread -Wall -Wextra -Wpedantic -mfpmath=sse -msse -msse2
-  INCLUDES = -I/home/guest/dev/quick_downloader/include -isystem /usr/include/glib-2.0 -isystem /usr/lib/x86_64-linux-gnu/glib-2.0/include -isystem /usr/include/sysprof-6 -isystem /usr/include/libmount -isystem /usr/include/blkid -isystem /usr/include/gtk-4.0 -isystem /usr/include/pango-1.0 -isystem /usr/include/harfbuzz -isystem /usr/include/freetype2 -isystem /usr/include/libpng16 -isystem /usr/include/fribidi -isystem /usr/include/cairo -isystem /usr/include/pixman-1 -isystem /usr/include/gdk-pixbuf-2.0 -isystem /usr/include/webp -isystem /usr/include/graphene-1.0 -isystem /usr/lib/x86_64-linux-gnu/graphene-1.0/include
-  OBJECT_DIR = src/CMakeFiles/swiftget.dir
-  OBJECT_FILE_DIR = src/CMakeFiles/swiftget.dir/ui
-
-build src/CMakeFiles/swiftget.dir/ui/sg_downloads_view.c.o: C_COMPILER__swiftget_unscanned_Debug /home/guest/dev/quick_downloader/src/ui/sg_downloads_view.c || cmake_object_order_depends_target_swiftget
-  DEP_FILE = src/CMakeFiles/swiftget.dir/ui/sg_downloads_view.c.o.d
-  FLAGS = -g -std=c17 -pthread -Wall -Wextra -Wpedantic -mfpmath=sse -msse -msse2
-  INCLUDES = -I/home/guest/dev/quick_downloader/include -isystem /usr/include/glib-2.0 -isystem /usr/lib/x86_64-linux-gnu/glib-2.0/include -isystem /usr/include/sysprof-6 -isystem /usr/include/libmount -isystem /usr/include/blkid -isystem /usr/include/gtk-4.0 -isystem /usr/include/pango-1.0 -isystem /usr/include/harfbuzz -isystem /usr/include/freetype2 -isystem /usr/include/libpng16 -isystem /usr/include/fribidi -isystem /usr/include/cairo -isystem /usr/include/pixman-1 -isystem /usr/include/gdk-pixbuf-2.0 -isystem /usr/include/webp -isystem /usr/include/graphene-1.0 -isystem /usr/lib/x86_64-linux-gnu/graphene-1.0/include
-  OBJECT_DIR = src/CMakeFiles/swiftget.dir
-  OBJECT_FILE_DIR = src/CMakeFiles/swiftget.dir/ui
-
-build src/CMakeFiles/swiftget.dir/ui/sg_download_row.c.o: C_COMPILER__swiftget_unscanned_Debug /home/guest/dev/quick_downloader/src/ui/sg_download_row.c || cmake_object_order_depends_target_swiftget
-  DEP_FILE = src/CMakeFiles/swiftget.dir/ui/sg_download_row.c.o.d
-  FLAGS = -g -std=c17 -pthread -Wall -Wextra -Wpedantic -mfpmath=sse -msse -msse2
-  INCLUDES = -I/home/guest/dev/quick_downloader/include -isystem /usr/include/glib-2.0 -isystem /usr/lib/x86_64-linux-gnu/glib-2.0/include -isystem /usr/include/sysprof-6 -isystem /usr/include/libmount -isystem /usr/include/blkid -isystem /usr/include/gtk-4.0 -isystem /usr/include/pango-1.0 -isystem /usr/include/harfbuzz -isystem /usr/include/freetype2 -isystem /usr/include/libpng16 -isystem /usr/include/fribidi -isystem /usr/include/cairo -isystem /usr/include/pixman-1 -isystem /usr/include/gdk-pixbuf-2.0 -isystem /usr/include/webp -isystem /usr/include/graphene-1.0 -isystem /usr/lib/x86_64-linux-gnu/graphene-1.0/include
-  OBJECT_DIR = src/CMakeFiles/swiftget.dir
-  OBJECT_FILE_DIR = src/CMakeFiles/swiftget.dir/ui
-
-build src/CMakeFiles/swiftget.dir/ui/sg_add_download.c.o: C_COMPILER__swiftget_unscanned_Debug /home/guest/dev/quick_downloader/src/ui/sg_add_download.c || cmake_object_order_depends_target_swiftget
-  DEP_FILE = src/CMakeFiles/swiftget.dir/ui/sg_add_download.c.o.d
-  FLAGS = -g -std=c17 -pthread -Wall -Wextra -Wpedantic -mfpmath=sse -msse -msse2
-  INCLUDES = -I/home/guest/dev/quick_downloader/include -isystem /usr/include/glib-2.0 -isystem /usr/lib/x86_64-linux-gnu/glib-2.0/include -isystem /usr/include/sysprof-6 -isystem /usr/include/libmount -isystem /usr/include/blkid -isystem /usr/include/gtk-4.0 -isystem /usr/include/pango-1.0 -isystem /usr/include/harfbuzz -isystem /usr/include/freetype2 -isystem /usr/include/libpng16 -isystem /usr/include/fribidi -isystem /usr/include/cairo -isystem /usr/include/pixman-1 -isystem /usr/include/gdk-pixbuf-2.0 -isystem /usr/include/webp -isystem /usr/include/graphene-1.0 -isystem /usr/lib/x86_64-linux-gnu/graphene-1.0/include
-  OBJECT_DIR = src/CMakeFiles/swiftget.dir
-  OBJECT_FILE_DIR = src/CMakeFiles/swiftget.dir/ui
-
-build src/CMakeFiles/swiftget.dir/ui/sg_settings_view.c.o: C_COMPILER__swiftget_unscanned_Debug /home/guest/dev/quick_downloader/src/ui/sg_settings_view.c || cmake_object_order_depends_target_swiftget
-  DEP_FILE = src/CMakeFiles/swiftget.dir/ui/sg_settings_view.c.o.d
-  FLAGS = -g -std=c17 -pthread -Wall -Wextra -Wpedantic -mfpmath=sse -msse -msse2
-  INCLUDES = -I/home/guest/dev/quick_downloader/include -isystem /usr/include/glib-2.0 -isystem /usr/lib/x86_64-linux-gnu/glib-2.0/include -isystem /usr/include/sysprof-6 -isystem /usr/include/libmount -isystem /usr/include/blkid -isystem /usr/include/gtk-4.0 -isystem /usr/include/pango-1.0 -isystem /usr/include/harfbuzz -isystem /usr/include/freetype2 -isystem /usr/include/libpng16 -isystem /usr/include/fribidi -isystem /usr/include/cairo -isystem /usr/include/pixman-1 -isystem /usr/include/gdk-pixbuf-2.0 -isystem /usr/include/webp -isystem /usr/include/graphene-1.0 -isystem /usr/lib/x86_64-linux-gnu/graphene-1.0/include
-  OBJECT_DIR = src/CMakeFiles/swiftget.dir
-  OBJECT_FILE_DIR = src/CMakeFiles/swiftget.dir/ui
-
-build src/CMakeFiles/swiftget.dir/ui/sg_ui_events.c.o: C_COMPILER__swiftget_unscanned_Debug /home/guest/dev/quick_downloader/src/ui/sg_ui_events.c || cmake_object_order_depends_target_swiftget
-  DEP_FILE = src/CMakeFiles/swiftget.dir/ui/sg_ui_events.c.o.d
-  FLAGS = -g -std=c17 -pthread -Wall -Wextra -Wpedantic -mfpmath=sse -msse -msse2
-  INCLUDES = -I/home/guest/dev/quick_downloader/include -isystem /usr/include/glib-2.0 -isystem /usr/lib/x86_64-linux-gnu/glib-2.0/include -isystem /usr/include/sysprof-6 -isystem /usr/include/libmount -isystem /usr/include/blkid -isystem /usr/include/gtk-4.0 -isystem /usr/include/pango-1.0 -isystem /usr/include/harfbuzz -isystem /usr/include/freetype2 -isystem /usr/include/libpng16 -isystem /usr/include/fribidi -isystem /usr/include/cairo -isystem /usr/include/pixman-1 -isystem /usr/include/gdk-pixbuf-2.0 -isystem /usr/include/webp -isystem /usr/include/graphene-1.0 -isystem /usr/lib/x86_64-linux-gnu/graphene-1.0/include
-  OBJECT_DIR = src/CMakeFiles/swiftget.dir
-  OBJECT_FILE_DIR = src/CMakeFiles/swiftget.dir/ui
-
-
-# =============================================================================
-# Link build statements for EXECUTABLE target swiftget
-
-
-#############################################
-# Link the executable src/swiftget
-
-build src/swiftget: C_EXECUTABLE_LINKER__swiftget_Debug src/CMakeFiles/swiftget.dir/main.c.o src/CMakeFiles/swiftget.dir/ui/sg_main_window.c.o src/CMakeFiles/swiftget.dir/ui/sg_downloads_view.c.o src/CMakeFiles/swiftget.dir/ui/sg_download_row.c.o src/CMakeFiles/swiftget.dir/ui/sg_add_download.c.o src/CMakeFiles/swiftget.dir/ui/sg_settings_view.c.o src/CMakeFiles/swiftget.dir/ui/sg_ui_events.c.o | src/libswiftget_core.a /usr/lib/x86_64-linux-gnu/libcurl.so /usr/lib/x86_64-linux-gnu/libsqlite3.so /usr/lib/x86_64-linux-gnu/libgtk-4.so /usr/lib/x86_64-linux-gnu/libpangocairo-1.0.so /usr/lib/x86_64-linux-gnu/libpango-1.0.so /usr/lib/x86_64-linux-gnu/libharfbuzz.so /usr/lib/x86_64-linux-gnu/libgdk_pixbuf-2.0.so /usr/lib/x86_64-linux-gnu/libcairo-gobject.so /usr/lib/x86_64-linux-gnu/libcairo.so /usr/lib/x86_64-linux-gnu/libvulkan.so /usr/lib/x86_64-linux-gnu/libgraphene-1.0.so /usr/lib/x86_64-linux-gnu/libgio-2.0.so /usr/lib/x86_64-linux-gnu/libgobject-2.0.so /usr/lib/x86_64-linux-gnu/libglib-2.0.so || src/libswiftget_core.a
-  DEP_FILE = src/CMakeFiles/swiftget.dir/link.d
-  FLAGS = -g
-  LINK_FLAGS = -Wl,--dependency-file=src/CMakeFiles/swiftget.dir/link.d
-  LINK_LIBRARIES = src/libswiftget_core.a  /usr/lib/x86_64-linux-gnu/libcurl.so  /usr/lib/x86_64-linux-gnu/libsqlite3.so  /usr/lib/x86_64-linux-gnu/libgtk-4.so  /usr/lib/x86_64-linux-gnu/libpangocairo-1.0.so  /usr/lib/x86_64-linux-gnu/libpango-1.0.so  /usr/lib/x86_64-linux-gnu/libharfbuzz.so  /usr/lib/x86_64-linux-gnu/libgdk_pixbuf-2.0.so  /usr/lib/x86_64-linux-gnu/libcairo-gobject.so  /usr/lib/x86_64-linux-gnu/libcairo.so  /usr/lib/x86_64-linux-gnu/libvulkan.so  /usr/lib/x86_64-linux-gnu/libgraphene-1.0.so  /usr/lib/x86_64-linux-gnu/libgio-2.0.so  /usr/lib/x86_64-linux-gnu/libgobject-2.0.so  /usr/lib/x86_64-linux-gnu/libglib-2.0.so
-  OBJECT_DIR = src/CMakeFiles/swiftget.dir
-  POST_BUILD = :
-  PRE_LINK = :
-  TARGET_FILE = src/swiftget
-  TARGET_PDB = swiftget.dbg
-
-
-#############################################
-# Utility command for test
-
-build src/CMakeFiles/test.util: CUSTOM_COMMAND
-  COMMAND = cd /home/guest/dev/quick_downloader/build/debug/src && /usr/bin/ctest --force-new-ctest-process
-  DESC = Running tests...
+build CMakeFiles/Experimental | ${cmake_ninja_workdir}CMakeFiles/Experimental: CUSTOM_COMMAND
+  COMMAND = cd /home/guest/dev/quick_downloader/build/debug && /usr/bin/ctest -D Experimental
   pool = console
-  restat = 1
-
-build src/test: phony src/CMakeFiles/test.util
 
 
 #############################################
-# Utility command for edit_cache
+# Custom command for CMakeFiles/Nightly
 
-build src/CMakeFiles/edit_cache.util: CUSTOM_COMMAND
-  COMMAND = cd /home/guest/dev/quick_downloader/build/debug/src && /usr/bin/cmake -E echo No\ interactive\ CMake\ dialog\ available.
-  DESC = No interactive CMake dialog available...
-  restat = 1
-
-build src/edit_cache: phony src/CMakeFiles/edit_cache.util
-
-
-#############################################
-# Utility command for rebuild_cache
-
-build src/CMakeFiles/rebuild_cache.util: CUSTOM_COMMAND
-  COMMAND = cd /home/guest/dev/quick_downloader/build/debug/src && /usr/bin/cmake --regenerate-during-build -S/home/guest/dev/quick_downloader -B/home/guest/dev/quick_downloader/build/debug
-  DESC = Running CMake to regenerate build system...
+build CMakeFiles/Nightly | ${cmake_ninja_workdir}CMakeFiles/Nightly: CUSTOM_COMMAND
+  COMMAND = cd /home/guest/dev/quick_downloader/build/debug && /usr/bin/ctest -D Nightly
   pool = console
-  restat = 1
-
-build src/rebuild_cache: phony src/CMakeFiles/rebuild_cache.util
-
-# =============================================================================
-# Write statements declared in CMakeLists.txt:
-# /home/guest/dev/quick_downloader/CMakeLists.txt
-# =============================================================================
 
 
 #############################################
-# Utility command for test
+# Custom command for CMakeFiles/Continuous
 
-build tests/CMakeFiles/test.util: CUSTOM_COMMAND
-  COMMAND = cd /home/guest/dev/quick_downloader/build/debug/tests && /usr/bin/ctest --force-new-ctest-process
-  DESC = Running tests...
+build CMakeFiles/Continuous | ${cmake_ninja_workdir}CMakeFiles/Continuous: CUSTOM_COMMAND
+  COMMAND = cd /home/guest/dev/quick_downloader/build/debug && /usr/bin/ctest -D Continuous
   pool = console
-  restat = 1
-
-build tests/test: phony tests/CMakeFiles/test.util
 
 
 #############################################
-# Utility command for edit_cache
+# Custom command for CMakeFiles/NightlyMemoryCheck
 
-build tests/CMakeFiles/edit_cache.util: CUSTOM_COMMAND
-  COMMAND = cd /home/guest/dev/quick_downloader/build/debug/tests && /usr/bin/cmake -E echo No\ interactive\ CMake\ dialog\ available.
-  DESC = No interactive CMake dialog available...
-  restat = 1
-
-build tests/edit_cache: phony tests/CMakeFiles/edit_cache.util
-
-
-#############################################
-# Utility command for rebuild_cache
-
-build tests/CMakeFiles/rebuild_cache.util: CUSTOM_COMMAND
-  COMMAND = cd /home/guest/dev/quick_downloader/build/debug/tests && /usr/bin/cmake --regenerate-during-build -S/home/guest/dev/quick_downloader -B/home/guest/dev/quick_downloader/build/debug
-  DESC = Running CMake to regenerate build system...
+build CMakeFiles/NightlyMemoryCheck | ${cmake_ninja_workdir}CMakeFiles/NightlyMemoryCheck: CUSTOM_COMMAND
+  COMMAND = cd /home/guest/dev/quick_downloader/build/debug && /usr/bin/ctest -D NightlyMemoryCheck
   pool = console
-  restat = 1
 
-build tests/rebuild_cache: phony tests/CMakeFiles/rebuild_cache.util
+
+#############################################
+# Custom command for CMakeFiles/NightlyStart
+
+build CMakeFiles/NightlyStart | ${cmake_ninja_workdir}CMakeFiles/NightlyStart: CUSTOM_COMMAND
+  COMMAND = cd /home/guest/dev/quick_downloader/build/debug && /usr/bin/ctest -D NightlyStart
+  pool = console
+
+
+#############################################
+# Custom command for CMakeFiles/NightlyUpdate
+
+build CMakeFiles/NightlyUpdate | ${cmake_ninja_workdir}CMakeFiles/NightlyUpdate: CUSTOM_COMMAND
+  COMMAND = cd /home/guest/dev/quick_downloader/build/debug && /usr/bin/ctest -D NightlyUpdate
+  pool = console
+
+
+#############################################
+# Custom command for CMakeFiles/NightlyConfigure
+
+build CMakeFiles/NightlyConfigure | ${cmake_ninja_workdir}CMakeFiles/NightlyConfigure: CUSTOM_COMMAND
+  COMMAND = cd /home/guest/dev/quick_downloader/build/debug && /usr/bin/ctest -D NightlyConfigure
+  pool = console
+
+
+#############################################
+# Custom command for CMakeFiles/NightlyBuild
+
+build CMakeFiles/NightlyBuild | ${cmake_ninja_workdir}CMakeFiles/NightlyBuild: CUSTOM_COMMAND
+  COMMAND = cd /home/guest/dev/quick_downloader/build/debug && /usr/bin/ctest -D NightlyBuild
+  pool = console
+
+
+#############################################
+# Custom command for CMakeFiles/NightlyTest
+
+build CMakeFiles/NightlyTest | ${cmake_ninja_workdir}CMakeFiles/NightlyTest: CUSTOM_COMMAND
+  COMMAND = cd /home/guest/dev/quick_downloader/build/debug && /usr/bin/ctest -D NightlyTest
+  pool = console
+
+
+#############################################
+# Custom command for CMakeFiles/NightlyCoverage
+
+build CMakeFiles/NightlyCoverage | ${cmake_ninja_workdir}CMakeFiles/NightlyCoverage: CUSTOM_COMMAND
+  COMMAND = cd /home/guest/dev/quick_downloader/build/debug && /usr/bin/ctest -D NightlyCoverage
+  pool = console
+
+
+#############################################
+# Custom command for CMakeFiles/NightlyMemCheck
+
+build CMakeFiles/NightlyMemCheck | ${cmake_ninja_workdir}CMakeFiles/NightlyMemCheck: CUSTOM_COMMAND
+  COMMAND = cd /home/guest/dev/quick_downloader/build/debug && /usr/bin/ctest -D NightlyMemCheck
+  pool = console
+
+
+#############################################
+# Custom command for CMakeFiles/NightlySubmit
+
+build CMakeFiles/NightlySubmit | ${cmake_ninja_workdir}CMakeFiles/NightlySubmit: CUSTOM_COMMAND
+  COMMAND = cd /home/guest/dev/quick_downloader/build/debug && /usr/bin/ctest -D NightlySubmit
+  pool = console
+
+
+#############################################
+# Custom command for CMakeFiles/ExperimentalStart
+
+build CMakeFiles/ExperimentalStart | ${cmake_ninja_workdir}CMakeFiles/ExperimentalStart: CUSTOM_COMMAND
+  COMMAND = cd /home/guest/dev/quick_downloader/build/debug && /usr/bin/ctest -D ExperimentalStart
+  pool = console
+
+
+#############################################
+# Custom command for CMakeFiles/ExperimentalUpdate
+
+build CMakeFiles/ExperimentalUpdate | ${cmake_ninja_workdir}CMakeFiles/ExperimentalUpdate: CUSTOM_COMMAND
+  COMMAND = cd /home/guest/dev/quick_downloader/build/debug && /usr/bin/ctest -D ExperimentalUpdate
+  pool = console
+
+
+#############################################
+# Custom command for CMakeFiles/ExperimentalConfigure
+
+build CMakeFiles/ExperimentalConfigure | ${cmake_ninja_workdir}CMakeFiles/ExperimentalConfigure: CUSTOM_COMMAND
+  COMMAND = cd /home/guest/dev/quick_downloader/build/debug && /usr/bin/ctest -D ExperimentalConfigure
+  pool = console
+
+
+#############################################
+# Custom command for CMakeFiles/ExperimentalBuild
+
+build CMakeFiles/ExperimentalBuild | ${cmake_ninja_workdir}CMakeFiles/ExperimentalBuild: CUSTOM_COMMAND
+  COMMAND = cd /home/guest/dev/quick_downloader/build/debug && /usr/bin/ctest -D ExperimentalBuild
+  pool = console
+
+
+#############################################
+# Custom command for CMakeFiles/ExperimentalTest
+
+build CMakeFiles/ExperimentalTest | ${cmake_ninja_workdir}CMakeFiles/ExperimentalTest: CUSTOM_COMMAND
+  COMMAND = cd /home/guest/dev/quick_downloader/build/debug && /usr/bin/ctest -D ExperimentalTest
+  pool = console
+
+
+#############################################
+# Custom command for CMakeFiles/ExperimentalCoverage
+
+build CMakeFiles/ExperimentalCoverage | ${cmake_ninja_workdir}CMakeFiles/ExperimentalCoverage: CUSTOM_COMMAND
+  COMMAND = cd /home/guest/dev/quick_downloader/build/debug && /usr/bin/ctest -D ExperimentalCoverage
+  pool = console
+
+
+#############################################
+# Custom command for CMakeFiles/ExperimentalMemCheck
+
+build CMakeFiles/ExperimentalMemCheck | ${cmake_ninja_workdir}CMakeFiles/ExperimentalMemCheck: CUSTOM_COMMAND
+  COMMAND = cd /home/guest/dev/quick_downloader/build/debug && /usr/bin/ctest -D ExperimentalMemCheck
+  pool = console
+
+
+#############################################
+# Custom command for CMakeFiles/ExperimentalSubmit
+
+build CMakeFiles/ExperimentalSubmit | ${cmake_ninja_workdir}CMakeFiles/ExperimentalSubmit: CUSTOM_COMMAND
+  COMMAND = cd /home/guest/dev/quick_downloader/build/debug && /usr/bin/ctest -D ExperimentalSubmit
+  pool = console
+
+
+#############################################
+# Custom command for CMakeFiles/ContinuousStart
+
+build CMakeFiles/ContinuousStart | ${cmake_ninja_workdir}CMakeFiles/ContinuousStart: CUSTOM_COMMAND
+  COMMAND = cd /home/guest/dev/quick_downloader/build/debug && /usr/bin/ctest -D ContinuousStart
+  pool = console
+
+
+#############################################
+# Custom command for CMakeFiles/ContinuousUpdate
+
+build CMakeFiles/ContinuousUpdate | ${cmake_ninja_workdir}CMakeFiles/ContinuousUpdate: CUSTOM_COMMAND
+  COMMAND = cd /home/guest/dev/quick_downloader/build/debug && /usr/bin/ctest -D ContinuousUpdate
+  pool = console
+
+
+#############################################
+# Custom command for CMakeFiles/ContinuousConfigure
+
+build CMakeFiles/ContinuousConfigure | ${cmake_ninja_workdir}CMakeFiles/ContinuousConfigure: CUSTOM_COMMAND
+  COMMAND = cd /home/guest/dev/quick_downloader/build/debug && /usr/bin/ctest -D ContinuousConfigure
+  pool = console
+
+
+#############################################
+# Custom command for CMakeFiles/ContinuousBuild
+
+build CMakeFiles/ContinuousBuild | ${cmake_ninja_workdir}CMakeFiles/ContinuousBuild: CUSTOM_COMMAND
+  COMMAND = cd /home/guest/dev/quick_downloader/build/debug && /usr/bin/ctest -D ContinuousBuild
+  pool = console
+
+
+#############################################
+# Custom command for CMakeFiles/ContinuousTest
+
+build CMakeFiles/ContinuousTest | ${cmake_ninja_workdir}CMakeFiles/ContinuousTest: CUSTOM_COMMAND
+  COMMAND = cd /home/guest/dev/quick_downloader/build/debug && /usr/bin/ctest -D ContinuousTest
+  pool = console
+
+
+#############################################
+# Custom command for CMakeFiles/ContinuousCoverage
+
+build CMakeFiles/ContinuousCoverage | ${cmake_ninja_workdir}CMakeFiles/ContinuousCoverage: CUSTOM_COMMAND
+  COMMAND = cd /home/guest/dev/quick_downloader/build/debug && /usr/bin/ctest -D ContinuousCoverage
+  pool = console
+
+
+#############################################
+# Custom command for CMakeFiles/ContinuousMemCheck
+
+build CMakeFiles/ContinuousMemCheck | ${cmake_ninja_workdir}CMakeFiles/ContinuousMemCheck: CUSTOM_COMMAND
+  COMMAND = cd /home/guest/dev/quick_downloader/build/debug && /usr/bin/ctest -D ContinuousMemCheck
+  pool = console
+
+
+#############################################
+# Custom command for CMakeFiles/ContinuousSubmit
+
+build CMakeFiles/ContinuousSubmit | ${cmake_ninja_workdir}CMakeFiles/ContinuousSubmit: CUSTOM_COMMAND
+  COMMAND = cd /home/guest/dev/quick_downloader/build/debug && /usr/bin/ctest -D ContinuousSubmit
+  pool = console
 
 # =============================================================================
 # Target aliases.
 
-build libswiftget_core.a: phony src/libswiftget_core.a
-
-build swiftget: phony src/swiftget
-
-build swiftget_core: phony src/libswiftget_core.a
+build swiftget_core: phony libswiftget.a
 
 # =============================================================================
 # Folder targets.
@@ -428,21 +589,7 @@ build swiftget_core: phony src/libswiftget_core.a
 #############################################
 # Folder: /home/guest/dev/quick_downloader/build/debug
 
-build all: phony src/all tests/all
-
-# =============================================================================
-
-#############################################
-# Folder: /home/guest/dev/quick_downloader/build/debug/src
-
-build src/all: phony src/libswiftget_core.a src/swiftget
-
-# =============================================================================
-
-#############################################
-# Folder: /home/guest/dev/quick_downloader/build/debug/tests
-
-build tests/all: phony
+build all: phony libswiftget.a swiftget test_core
 
 # =============================================================================
 # Built-in targets
@@ -451,14 +598,14 @@ build tests/all: phony
 #############################################
 # Re-run CMake if any of its inputs changed.
 
-build build.ninja: RERUN_CMAKE | /home/guest/dev/quick_downloader/CMakeLists.txt /home/guest/dev/quick_downloader/src/CMakeLists.txt /home/guest/dev/quick_downloader/tests/CMakeLists.txt /usr/share/cmake-3.31/Modules/CMakeCInformation.cmake /usr/share/cmake-3.31/Modules/CMakeCommonLanguageInclude.cmake /usr/share/cmake-3.31/Modules/CMakeGenericSystem.cmake /usr/share/cmake-3.31/Modules/CMakeInitializeConfigs.cmake /usr/share/cmake-3.31/Modules/CMakeLanguageInformation.cmake /usr/share/cmake-3.31/Modules/CMakeSystemSpecificInformation.cmake /usr/share/cmake-3.31/Modules/CMakeSystemSpecificInitialize.cmake /usr/share/cmake-3.31/Modules/CheckCSourceCompiles.cmake /usr/share/cmake-3.31/Modules/CheckIncludeFile.cmake /usr/share/cmake-3.31/Modules/CheckLibraryExists.cmake /usr/share/cmake-3.31/Modules/Compiler/CMakeCommonCompilerMacros.cmake /usr/share/cmake-3.31/Modules/Compiler/GNU-C.cmake /usr/share/cmake-3.31/Modules/Compiler/GNU.cmake /usr/share/cmake-3.31/Modules/FindCURL.cmake /usr/share/cmake-3.31/Modules/FindPackageHandleStandardArgs.cmake /usr/share/cmake-3.31/Modules/FindPackageMessage.cmake /usr/share/cmake-3.31/Modules/FindPkgConfig.cmake /usr/share/cmake-3.31/Modules/FindSQLite3.cmake /usr/share/cmake-3.31/Modules/FindThreads.cmake /usr/share/cmake-3.31/Modules/Internal/CMakeCLinkerInformation.cmake /usr/share/cmake-3.31/Modules/Internal/CMakeCommonLinkerInformation.cmake /usr/share/cmake-3.31/Modules/Internal/CheckSourceCompiles.cmake /usr/share/cmake-3.31/Modules/Linker/GNU-C.cmake /usr/share/cmake-3.31/Modules/Linker/GNU.cmake /usr/share/cmake-3.31/Modules/Platform/Linker/GNU.cmake /usr/share/cmake-3.31/Modules/Platform/Linker/Linux-GNU-C.cmake /usr/share/cmake-3.31/Modules/Platform/Linker/Linux-GNU.cmake /usr/share/cmake-3.31/Modules/Platform/Linux-GNU-C.cmake /usr/share/cmake-3.31/Modules/Platform/Linux-GNU.cmake /usr/share/cmake-3.31/Modules/Platform/Linux-Initialize.cmake /usr/share/cmake-3.31/Modules/Platform/Linux.cmake /usr/share/cmake-3.31/Modules/Platform/UnixPaths.cmake /usr/share/cmake-3.31/Modules/SelectLibraryConfigurations.cmake CMakeCache.txt CMakeFiles/3.31.6/CMakeCCompiler.cmake CMakeFiles/3.31.6/CMakeSystem.cmake
+build build.ninja: RERUN_CMAKE | /home/guest/dev/quick_downloader/CMakeLists.txt /usr/share/cmake-3.31/Modules/CMakeCInformation.cmake /usr/share/cmake-3.31/Modules/CMakeCommonLanguageInclude.cmake /usr/share/cmake-3.31/Modules/CMakeGenericSystem.cmake /usr/share/cmake-3.31/Modules/CMakeInitializeConfigs.cmake /usr/share/cmake-3.31/Modules/CMakeLanguageInformation.cmake /usr/share/cmake-3.31/Modules/CMakeSystemSpecificInformation.cmake /usr/share/cmake-3.31/Modules/CMakeSystemSpecificInitialize.cmake /usr/share/cmake-3.31/Modules/CTest.cmake /usr/share/cmake-3.31/Modules/CTestTargets.cmake /usr/share/cmake-3.31/Modules/CTestUseLaunchers.cmake /usr/share/cmake-3.31/Modules/Compiler/CMakeCommonCompilerMacros.cmake /usr/share/cmake-3.31/Modules/Compiler/GNU-C.cmake /usr/share/cmake-3.31/Modules/Compiler/GNU.cmake /usr/share/cmake-3.31/Modules/DartConfiguration.tcl.in /usr/share/cmake-3.31/Modules/FindPackageHandleStandardArgs.cmake /usr/share/cmake-3.31/Modules/FindPackageMessage.cmake /usr/share/cmake-3.31/Modules/FindPkgConfig.cmake /usr/share/cmake-3.31/Modules/FindSQLite3.cmake /usr/share/cmake-3.31/Modules/Internal/CMakeCLinkerInformation.cmake /usr/share/cmake-3.31/Modules/Internal/CMakeCommonLinkerInformation.cmake /usr/share/cmake-3.31/Modules/Linker/GNU-C.cmake /usr/share/cmake-3.31/Modules/Linker/GNU.cmake /usr/share/cmake-3.31/Modules/Platform/Linker/GNU.cmake /usr/share/cmake-3.31/Modules/Platform/Linker/Linux-GNU-C.cmake /usr/share/cmake-3.31/Modules/Platform/Linker/Linux-GNU.cmake /usr/share/cmake-3.31/Modules/Platform/Linux-GNU-C.cmake /usr/share/cmake-3.31/Modules/Platform/Linux-GNU.cmake /usr/share/cmake-3.31/Modules/Platform/Linux-Initialize.cmake /usr/share/cmake-3.31/Modules/Platform/Linux.cmake /usr/share/cmake-3.31/Modules/Platform/UnixPaths.cmake CMakeCache.txt CMakeFiles/3.31.6/CMakeCCompiler.cmake CMakeFiles/3.31.6/CMakeSystem.cmake
   pool = console
 
 
 #############################################
 # A missing CMake input file is not an error.
 
-build /home/guest/dev/quick_downloader/CMakeLists.txt /home/guest/dev/quick_downloader/src/CMakeLists.txt /home/guest/dev/quick_downloader/tests/CMakeLists.txt /usr/share/cmake-3.31/Modules/CMakeCInformation.cmake /usr/share/cmake-3.31/Modules/CMakeCommonLanguageInclude.cmake /usr/share/cmake-3.31/Modules/CMakeGenericSystem.cmake /usr/share/cmake-3.31/Modules/CMakeInitializeConfigs.cmake /usr/share/cmake-3.31/Modules/CMakeLanguageInformation.cmake /usr/share/cmake-3.31/Modules/CMakeSystemSpecificInformation.cmake /usr/share/cmake-3.31/Modules/CMakeSystemSpecificInitialize.cmake /usr/share/cmake-3.31/Modules/CheckCSourceCompiles.cmake /usr/share/cmake-3.31/Modules/CheckIncludeFile.cmake /usr/share/cmake-3.31/Modules/CheckLibraryExists.cmake /usr/share/cmake-3.31/Modules/Compiler/CMakeCommonCompilerMacros.cmake /usr/share/cmake-3.31/Modules/Compiler/GNU-C.cmake /usr/share/cmake-3.31/Modules/Compiler/GNU.cmake /usr/share/cmake-3.31/Modules/FindCURL.cmake /usr/share/cmake-3.31/Modules/FindPackageHandleStandardArgs.cmake /usr/share/cmake-3.31/Modules/FindPackageMessage.cmake /usr/share/cmake-3.31/Modules/FindPkgConfig.cmake /usr/share/cmake-3.31/Modules/FindSQLite3.cmake /usr/share/cmake-3.31/Modules/FindThreads.cmake /usr/share/cmake-3.31/Modules/Internal/CMakeCLinkerInformation.cmake /usr/share/cmake-3.31/Modules/Internal/CMakeCommonLinkerInformation.cmake /usr/share/cmake-3.31/Modules/Internal/CheckSourceCompiles.cmake /usr/share/cmake-3.31/Modules/Linker/GNU-C.cmake /usr/share/cmake-3.31/Modules/Linker/GNU.cmake /usr/share/cmake-3.31/Modules/Platform/Linker/GNU.cmake /usr/share/cmake-3.31/Modules/Platform/Linker/Linux-GNU-C.cmake /usr/share/cmake-3.31/Modules/Platform/Linker/Linux-GNU.cmake /usr/share/cmake-3.31/Modules/Platform/Linux-GNU-C.cmake /usr/share/cmake-3.31/Modules/Platform/Linux-GNU.cmake /usr/share/cmake-3.31/Modules/Platform/Linux-Initialize.cmake /usr/share/cmake-3.31/Modules/Platform/Linux.cmake /usr/share/cmake-3.31/Modules/Platform/UnixPaths.cmake /usr/share/cmake-3.31/Modules/SelectLibraryConfigurations.cmake CMakeCache.txt CMakeFiles/3.31.6/CMakeCCompiler.cmake CMakeFiles/3.31.6/CMakeSystem.cmake: phony
+build /home/guest/dev/quick_downloader/CMakeLists.txt /usr/share/cmake-3.31/Modules/CMakeCInformation.cmake /usr/share/cmake-3.31/Modules/CMakeCommonLanguageInclude.cmake /usr/share/cmake-3.31/Modules/CMakeGenericSystem.cmake /usr/share/cmake-3.31/Modules/CMakeInitializeConfigs.cmake /usr/share/cmake-3.31/Modules/CMakeLanguageInformation.cmake /usr/share/cmake-3.31/Modules/CMakeSystemSpecificInformation.cmake /usr/share/cmake-3.31/Modules/CMakeSystemSpecificInitialize.cmake /usr/share/cmake-3.31/Modules/CTest.cmake /usr/share/cmake-3.31/Modules/CTestTargets.cmake /usr/share/cmake-3.31/Modules/CTestUseLaunchers.cmake /usr/share/cmake-3.31/Modules/Compiler/CMakeCommonCompilerMacros.cmake /usr/share/cmake-3.31/Modules/Compiler/GNU-C.cmake /usr/share/cmake-3.31/Modules/Compiler/GNU.cmake /usr/share/cmake-3.31/Modules/DartConfiguration.tcl.in /usr/share/cmake-3.31/Modules/FindPackageHandleStandardArgs.cmake /usr/share/cmake-3.31/Modules/FindPackageMessage.cmake /usr/share/cmake-3.31/Modules/FindPkgConfig.cmake /usr/share/cmake-3.31/Modules/FindSQLite3.cmake /usr/share/cmake-3.31/Modules/Internal/CMakeCLinkerInformation.cmake /usr/share/cmake-3.31/Modules/Internal/CMakeCommonLinkerInformation.cmake /usr/share/cmake-3.31/Modules/Linker/GNU-C.cmake /usr/share/cmake-3.31/Modules/Linker/GNU.cmake /usr/share/cmake-3.31/Modules/Platform/Linker/GNU.cmake /usr/share/cmake-3.31/Modules/Platform/Linker/Linux-GNU-C.cmake /usr/share/cmake-3.31/Modules/Platform/Linker/Linux-GNU.cmake /usr/share/cmake-3.31/Modules/Platform/Linux-GNU-C.cmake /usr/share/cmake-3.31/Modules/Platform/Linux-GNU.cmake /usr/share/cmake-3.31/Modules/Platform/Linux-Initialize.cmake /usr/share/cmake-3.31/Modules/Platform/Linux.cmake /usr/share/cmake-3.31/Modules/Platform/UnixPaths.cmake CMakeCache.txt CMakeFiles/3.31.6/CMakeCCompiler.cmake CMakeFiles/3.31.6/CMakeSystem.cmake: phony
 
 
 #############################################
