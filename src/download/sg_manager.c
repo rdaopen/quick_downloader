@@ -661,6 +661,15 @@ sg_manager_free(SgManager *m)
     g_free(m);
 }
 
+void
+sg_manager_set_event_callback(SgManager *m, SgManagerEventFunc callback,
+                              gpointer user_data)
+{
+    g_return_if_fail(owner_ok(m) && !m->notifying);
+    m->options.on_event = callback;
+    m->options.user_data = callback != NULL ? user_data : NULL;
+}
+
 gint64
 sg_manager_enqueue(SgManager *m, const gchar *url, const gchar *destination,
                    GError **error)
@@ -808,6 +817,21 @@ sg_manager_retry(SgManager *m, gint64 id, GError **error)
     e->force_single = FALSE;
     requeue(e, 0, "Manual retry queued");
     return TRUE;
+}
+
+gboolean
+sg_manager_remove(SgManager *m, gint64 id, GError **error)
+{
+    Entry *e = find_for_mutation(m, id, error, FALSE);
+    if (e == NULL) return FALSE;
+    if (!sg_manager_is_terminal(e->view.status) || entry_has_job(e) ||
+        e->resume != NULL || e->seg_resume != NULL ||
+        g_queue_find(&m->queue, e) != NULL)
+        return invalid_transition(error);
+    /* Terminal persistence already retired the M6/M7 journal. Never touch
+     * the destination or call the repository while a writer is alive. */
+    if (!sg_repository_delete(m->database, id, error)) return FALSE;
+    return g_ptr_array_remove(m->entries, e);
 }
 
 gboolean

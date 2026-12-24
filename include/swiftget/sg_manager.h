@@ -48,6 +48,10 @@ SgManager *sg_manager_new(SgDatabase *database, SgNetwork *network,
                          GMainContext *context, const SgManagerOptions *options,
                          GError **error);
 void sg_manager_free(SgManager *manager);
+/* Owner thread only; replace the optional listener outside its callback.
+ * A NULL callback disconnects it. The manager never owns user_data. */
+void sg_manager_set_event_callback(SgManager *manager, SgManagerEventFunc callback,
+                                   gpointer user_data);
 
 gint64 sg_manager_enqueue(SgManager *manager, const gchar *url,
                           const gchar *destination, GError **error);
@@ -55,6 +59,8 @@ gboolean sg_manager_pause(SgManager *manager, gint64 id, GError **error);
 gboolean sg_manager_resume(SgManager *manager, gint64 id, GError **error);
 gboolean sg_manager_cancel(SgManager *manager, gint64 id, GError **error);
 gboolean sg_manager_retry(SgManager *manager, gint64 id, GError **error);
+/* Retire a terminal managed row from history, without deleting its file. */
+gboolean sg_manager_remove(SgManager *manager, gint64 id, GError **error);
 
 /* Snapshot strings are borrowed until the next mutation or manager free. */
 gboolean sg_manager_get(SgManager *manager, gint64 id, SgManagerItem *out);

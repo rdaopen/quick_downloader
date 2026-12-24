@@ -34,16 +34,14 @@ main(int argc, char *argv[])
     }
 
     SgManagerOptions options = { .max_active = 3, .max_retries = 2, .max_segments = 4 };
-#ifdef G_OS_UNIX
     gchar *database_path = g_build_filename(g_get_user_data_dir(), "swiftget", "swiftget.db", NULL);
+#ifdef G_OS_UNIX
     options.recovery_path = database_path;
 #endif
     SgManager *manager = sg_manager_new(database, network, g_main_context_default(),
                                        &options, &error);
-#ifdef G_OS_UNIX
-    g_free(database_path);
-#endif
     if (manager == NULL) {
+        g_free(database_path);
         g_printerr("Manager initialization failed: %s\n",
                    error != NULL ? error->message : "Unknown error");
         g_clear_error(&error);
@@ -53,10 +51,8 @@ main(int argc, char *argv[])
         return EXIT_FAILURE;
     }
 
-    GtkApplication *app = sg_application_new();
-    g_object_set_data(G_OBJECT(app), "swiftget-database", database);
-    g_object_set_data(G_OBJECT(app), "swiftget-network", network);
-    g_object_set_data(G_OBJECT(app), "swiftget-manager", manager);
+    GtkApplication *app = sg_application_new(database, manager, database_path);
+    g_free(database_path);
 
     int status = g_application_run(G_APPLICATION(app), argc, argv);
 

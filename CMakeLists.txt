@@ -49,6 +49,7 @@ add_library(swiftget_core STATIC
     src/core/sg_core.c
     src/core/sg_database.c
     src/core/sg_repository.c
+    src/core/sg_history.c
     src/network/sg_network.c
     src/download/sg_download_job.c
     src/download/sg_manager.c
@@ -71,6 +72,8 @@ if(SG_BUILD_GUI)
     add_executable(swiftget
         src/ui/main.c
         src/ui/sg_application.c
+        src/ui/sg_dashboard.c
+        src/ui/sg_row.c
     )
     target_link_libraries(swiftget PRIVATE
         swiftget_core PkgConfig::GTK4 sg_warnings
@@ -92,6 +95,16 @@ if(BUILD_TESTING)
     add_executable(test_database tests/test_database.c)
     target_link_libraries(test_database PRIVATE swiftget_core sg_warnings)
     add_test(NAME database_tests COMMAND test_database)
+
+    add_executable(test_history tests/test_history.c)
+    target_link_libraries(test_history PRIVATE swiftget_core SQLite::SQLite3 sg_warnings)
+    add_test(NAME history_tests COMMAND test_history)
+
+    # This model has no GTK/display dependency, so test it even in CLI builds.
+    add_executable(test_ui_model tests/test_ui_model.c src/ui/sg_row.c)
+    target_include_directories(test_ui_model PRIVATE ${PROJECT_SOURCE_DIR}/src/ui)
+    target_link_libraries(test_ui_model PRIVATE swiftget_core sg_warnings)
+    add_test(NAME ui_model_tests COMMAND test_ui_model)
 
     # Python is only required to run the local integration fixture.
     find_package(Python3 3.8 REQUIRED COMPONENTS Interpreter)
