@@ -33,8 +33,16 @@ main(int argc, char *argv[])
         return EXIT_FAILURE;
     }
 
+    SgManagerOptions options = { .max_active = 3, .max_retries = 2 };
+#ifdef G_OS_UNIX
+    gchar *database_path = g_build_filename(g_get_user_data_dir(), "swiftget", "swiftget.db", NULL);
+    options.recovery_path = database_path;
+#endif
     SgManager *manager = sg_manager_new(database, network, g_main_context_default(),
-                                       NULL, &error);
+                                       &options, &error);
+#ifdef G_OS_UNIX
+    g_free(database_path);
+#endif
     if (manager == NULL) {
         g_printerr("Manager initialization failed: %s\n",
                    error != NULL ? error->message : "Unknown error");

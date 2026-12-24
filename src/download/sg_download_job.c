@@ -28,20 +28,68 @@ struct SgJobResume {
 #ifndef G_OS_WIN32
     dev_t device;
     ino_t inode;
+    gboolean allow_tail;
 #endif
 };
 
+static gboolean
+resume_path_matches(const SgJobResume *resume, const gchar *path)
+{
+#ifdef G_OS_WIN32
+    (void) resume; (void) path;
+    return FALSE;
+#else
+    struct stat info;
+    return resume != NULL && path != NULL && lstat(path, &info) == 0 &&
+        S_ISREG(info.st_mode) && info.st_dev == resume->device && info.st_ino == resume->inode;
+#endif
+}
+
 void
-sg_job_resume_free(SgJobResume *resume)
+sg_job_resume_release(SgJobResume *resume)
 {
     if (resume == NULL) return;
-    if (resume->path != NULL && g_unlink(resume->path) != 0 && errno != ENOENT) {
-        g_warning("Could not remove paused transfer partial: %s", g_strerror(errno));
-    }
     g_free(resume->path);
     g_free(resume->etag);
     g_free(resume->effective_url);
     g_free(resume);
+}
+
+void
+sg_job_resume_free(SgJobResume *resume)
+{
+    if (resume != NULL && resume_path_matches(resume, resume->path) &&
+        g_unlink(resume->path) != 0 && errno != ENOENT) {
+        g_warning("Could not remove paused transfer partial: %s", g_strerror(errno));
+    }
+    sg_job_resume_release(resume);
+}
+
+SgJobResume *
+sg_job_resume_from_record(const SgRecoveryRecord *r)
+{
+#ifdef G_OS_WIN32
+    (void) r;
+    return NULL;
+#else
+    if (!sg_recovery_valid_prefix(r)) return NULL;
+    struct stat info;
+    if (lstat(r->partial_path, &info) != 0 || !S_ISREG(info.st_mode)) return NULL;
+    SgJobResume *resume = g_new0(SgJobResume, 1);
+    resume->path = g_strdup(r->partial_path);
+    resume->etag = g_strdup(r->etag);
+    resume->effective_url = g_strdup(r->effective_url);
+    resume->bytes = r->bytes;
+    resume->total = r->total;
+    resume->device = (dev_t) g_ascii_strtoull(r->device, NULL, 10);
+    resume->inode = (ino_t) g_ascii_strtoull(r->inode, NULL, 10);
+    resume->allow_tail = TRUE;
+    if (resume->device != info.st_dev || resume->inode != info.st_ino) {
+        sg_job_resume_release(resume);
+        return NULL;
+    }
+    return resume;
+#endif
 }
 
 guint64 sg_job_resume_bytes(const SgJobResume *resume)
@@ -69,6 +117,8 @@ struct SgDownloadJob {
     SgJobProgressFunc on_progress;
     SgJobDoneFunc on_done;
     gpointer user_data;
+    SgRecovery *recovery;
+    gint64 recovery_id;
     gboolean network_started;
     SgJobResume *input_resume;
     SgJobResume *output_resume;
@@ -104,6 +154,8 @@ struct SgDownloadJob {
     gboolean finalizing;
     gboolean retryable;
     gboolean restart_required;
+    gboolean recovery_failed;
+    gboolean preserve_requested;
     gboolean writer_done;
     gboolean success;
     gchar *failure;
@@ -232,6 +284,81 @@ sync_file(gint fd, SgDownloadJob *job)
     return TRUE;
 }
 
+static void
+recovery_error(SgDownloadJob *job, GError *error)
+{
+    g_mutex_lock(&job->lock);
+    job->recovery_failed = TRUE;
+    fail_locked(job, error != NULL ? error->message : "Recovery checkpoint failed");
+    g_mutex_unlock(&job->lock);
+    g_clear_error(&error);
+    notify_owner(job);
+}
+
+/* Only the writer calls this, after a complete sequence of writes. The
+ * database records the confirmed durable offset, not the UI byte counter. */
+static gboolean
+checkpoint_file(SgDownloadJob *job, gint fd, const gchar *path,
+                SgRecoveryPhase phase, gboolean sync_directory)
+{
+    if (job->recovery == NULL) return TRUE;
+#ifdef G_OS_WIN32
+    (void) fd; (void) path; (void) phase; (void) sync_directory;
+    recovery_error(job, NULL);
+    return FALSE;
+#else
+    struct stat info;
+    if (!sync_file(fd, job)) return FALSE;
+    if (fstat(fd, &info) != 0 || !S_ISREG(info.st_mode) || info.st_size < 0) {
+        recovery_error(job, NULL);
+        return FALSE;
+    }
+    GError *error = NULL;
+    if (sync_directory && !sg_recovery_sync_parent(path, &error)) {
+        recovery_error(job, error);
+        return FALSE;
+    }
+
+    g_mutex_lock(&job->lock);
+    guint64 written = job->written;
+    gint64 total = job->total;
+    gchar *etag = g_strdup(job->etag);
+    gchar *effective = g_strdup(job->effective_url);
+    g_mutex_unlock(&job->lock);
+
+    gboolean valid = written == (guint64) info.st_size && written <= G_MAXINT64;
+    guint64 durable = written;
+    if (phase == SG_RECOVERY_PUBLISH_READY) {
+        /* Unknown-length completed transfers are proven by their actual size. */
+        total = (gint64) written;
+    } else if (!sg_network_strong_etag(etag) || effective == NULL || total <= 0 ||
+               written >= (guint64) total) {
+        durable = 0;
+        total = -1;
+        g_clear_pointer(&etag, g_free);
+        g_clear_pointer(&effective, g_free);
+    }
+    gchar *device = g_strdup_printf("%" G_GUINT64_FORMAT, (guint64) info.st_dev);
+    gchar *inode = g_strdup_printf("%" G_GUINT64_FORMAT, (guint64) info.st_ino);
+    gboolean ok = valid && sg_recovery_checkpoint(job->recovery, job->recovery_id,
+        path, etag, effective, device, inode, durable, total, phase, &error);
+    g_free(device); g_free(inode); g_free(etag); g_free(effective);
+    if (!ok) recovery_error(job, error);
+    return ok;
+#endif
+}
+
+static gboolean
+checkpoint_eligible(SgDownloadJob *job)
+{
+    g_mutex_lock(&job->lock);
+    gboolean eligible = job->recovery != NULL && job->written > 0 &&
+        job->total > 0 && job->written < (guint64) job->total &&
+        job->etag != NULL && job->effective_url != NULL;
+    g_mutex_unlock(&job->lock);
+    return eligible;
+}
+
 static gboolean
 publish_file(SgDownloadJob *job, const gchar *partial)
 {
@@ -267,6 +394,14 @@ writer_main(gpointer data)
     gboolean published = FALSE;
     gboolean owns_partial = FALSE;
     gint fd = -1;
+    gint64 last_checkpoint = 0;
+    gboolean proof_saved = FALSE;
+    gboolean paused_prefix_saved = FALSE;
+    gboolean journal_created = FALSE;
+#ifndef G_OS_WIN32
+    struct stat owned_info;
+    gboolean have_identity = FALSE;
+#endif
 
     gchar *directory = g_path_get_dirname(job->destination);
     gchar *partial = job->input_resume != NULL
@@ -274,7 +409,11 @@ writer_main(gpointer data)
         : g_build_filename(directory, ".swiftget-part-XXXXXX", NULL);
     g_free(directory);
 
-    owns_partial = job->input_resume != NULL;
+    owns_partial = job->input_resume != NULL &&
+        resume_path_matches(job->input_resume, partial);
+#ifndef G_OS_WIN32
+    if (owns_partial && lstat(partial, &owned_info) == 0) have_identity = TRUE;
+#endif
     /* Preflight improves UX; atomic no-overwrite publication remains decisive. */
     if (g_file_test(job->destination, G_FILE_TEST_EXISTS) ||
         g_file_test(job->destination, G_FILE_TEST_IS_SYMLINK)) {
@@ -297,13 +436,27 @@ writer_main(gpointer data)
         struct stat info;
         fd = g_open(partial, flags | O_APPEND | O_NOFOLLOW, 0600);
         if (fd < 0 || fstat(fd, &info) != 0 || !S_ISREG(info.st_mode) ||
-            info.st_size < 0 || (guint64) info.st_size != job->offset ||
+            info.st_size < 0 ||
+            (job->input_resume->allow_tail
+                ? ((guint64) info.st_size < job->offset ||
+                   (guint64) info.st_size > (guint64) job->input_resume->total)
+                : (guint64) info.st_size != job->offset) ||
             info.st_dev != job->input_resume->device ||
             info.st_ino != job->input_resume->inode) {
             g_mutex_lock(&job->lock);
             job->restart_required = TRUE;
             fail_locked(job, "Paused file is missing or does not match retained prefix");
             g_mutex_unlock(&job->lock);
+            goto finished;
+        }
+        owns_partial = TRUE;
+        owned_info = info;
+        have_identity = TRUE;
+        /* Discard writes that reached the filesystem after the last durable
+         * SQLite checkpoint. Resume strictly at the journaled offset. */
+        if ((guint64) info.st_size != job->offset &&
+            ftruncate(fd, (off_t) job->offset) != 0) {
+            fail_errno(job, "Cannot truncate uncheckpointed tail");
             goto finished;
         }
 #endif
@@ -314,6 +467,21 @@ writer_main(gpointer data)
             goto finished;
         }
         owns_partial = TRUE;
+#ifndef G_OS_WIN32
+        if (fstat(fd, &owned_info) != 0 || !S_ISREG(owned_info.st_mode)) {
+            fail_errno(job, "Cannot identify temporary file");
+            goto finished;
+        }
+        have_identity = TRUE;
+#endif
+    }
+
+    /* Record the owned filename before starting HTTP. A zero-byte record
+     * is useful for cleanup but is never accepted for range resume. */
+    if (job->recovery != NULL) {
+        if (!checkpoint_file(job, fd, partial, SG_RECOVERY_PREFIX, TRUE))
+            goto finished;
+        journal_created = TRUE;
     }
 
     g_mutex_lock(&job->lock);
@@ -346,9 +514,13 @@ writer_main(gpointer data)
             keep = FALSE;
 #endif
             g_mutex_unlock(&job->lock);
-            if (!correct || (pause && !keep) || !sync_file(fd, job)) {
-                break;
-            }
+            if (!correct || (pause && !keep)) break;
+            if (job->recovery != NULL) {
+                SgRecoveryPhase phase = pause ? SG_RECOVERY_PREFIX : SG_RECOVERY_PUBLISH_READY;
+                if (!checkpoint_file(job, fd, partial, phase, TRUE)) break;
+                proof_saved = phase == SG_RECOVERY_PUBLISH_READY;
+                paused_prefix_saved = phase == SG_RECOVERY_PREFIX && keep;
+            } else if (!sync_file(fd, job)) break;
 
 #ifndef G_OS_WIN32
             struct stat info;
@@ -387,6 +559,15 @@ writer_main(gpointer data)
             g_mutex_unlock(&job->lock);
             if (!pause && !stopped) {
                 published = publish_file(job, partial);
+                if (published && job->recovery != NULL) {
+                    GError *error = NULL;
+                    if (!sg_recovery_sync_parent(job->destination, &error)) {
+                        /* The final name may exist, but keep its durable proof
+                         * and stop the manager rather than claim clean persistence. */
+                        recovery_error(job, error);
+                        owns_partial = FALSE;
+                    }
+                }
 #ifdef G_OS_WIN32
                 if (published) {
                     owns_partial = FALSE;
@@ -413,19 +594,56 @@ writer_main(gpointer data)
         if (resume_ready) {
             notify_owner(job);
         }
-        if (!wrote) {
-            break;
+        if (!wrote) break;
+        gint64 now = g_get_monotonic_time();
+        if (now - last_checkpoint >= G_USEC_PER_SEC && checkpoint_eligible(job)) {
+            if (!checkpoint_file(job, fd, partial, SG_RECOVERY_PREFIX, FALSE)) break;
+            last_checkpoint = now;
         }
     }
 
 finished:
+    /* Clean shutdown can retain the latest synchronized prefix. A hard crash
+     * relies on the last already-committed checkpoint instead. */
+    g_mutex_lock(&job->lock);
+    gboolean preserve = job->recovery != NULL && job->preserve_requested &&
+        !job->cancel_requested && !job->failure && !published;
+    g_mutex_unlock(&job->lock);
+    if (preserve && (proof_saved || paused_prefix_saved)) {
+        owns_partial = FALSE;
+    } else if (preserve && fd >= 0 && checkpoint_eligible(job) &&
+               checkpoint_file(job, fd, partial, SG_RECOVERY_PREFIX, TRUE)) {
+        owns_partial = FALSE;
+        journal_created = TRUE;
+    }
     if (fd != -1) {
         (void) g_close(fd, NULL);
     }
-    if (owns_partial && g_unlink(partial) != 0) {
-        /* A failed unlink after successful publication leaves a complete file
-         * plus a temporary name. Never remove the final destination. */
-        g_warning("Could not remove temporary download: %s", g_strerror(errno));
+    gboolean removed = FALSE;
+    if (owns_partial) {
+#ifndef G_OS_WIN32
+        struct stat current;
+        gboolean safe = have_identity && lstat(partial, &current) == 0 &&
+            S_ISREG(current.st_mode) && current.st_dev == owned_info.st_dev &&
+            current.st_ino == owned_info.st_ino;
+#else
+        gboolean safe = TRUE;
+#endif
+        if (safe) {
+            removed = g_unlink(partial) == 0 || errno == ENOENT;
+            if (!removed) g_warning("Could not remove temporary download: %s", g_strerror(errno));
+        } else if (!g_file_test(partial, G_FILE_TEST_EXISTS) &&
+                   !g_file_test(partial, G_FILE_TEST_IS_SYMLINK)) {
+            removed = TRUE;
+        }
+    }
+    if (removed && job->recovery != NULL) {
+        (void) sg_recovery_sync_parent(partial, NULL);
+        if (!published && journal_created) {
+            GError *error = NULL;
+            if (!sg_recovery_clear_checkpoint(job->recovery, job->recovery_id, &error))
+                recovery_error(job, error);
+        }
     }
     g_free(partial);
 
@@ -674,7 +892,8 @@ owner_event(gpointer data)
             job->failure != NULL ? SG_JOB_FAILED :
             job->pause_requested ? SG_JOB_PAUSED : SG_JOB_FAILED,
         .retryable = job->retryable,
-        .restart_required = job->restart_required
+        .restart_required = job->restart_required,
+        .recovery_failed = job->recovery_failed
     };
     g_mutex_unlock(&job->lock);
 
@@ -699,7 +918,8 @@ sg_download_job_start(SgNetwork *network, GMainContext *context,
     if (network == NULL || options == NULL || options->url == NULL ||
         *options->url == '\0' || options->destination == NULL ||
         *options->destination == '\0' || options->on_done == NULL ||
-        options->timeout_ms < 0) {
+        options->timeout_ms < 0 ||
+        (options->recovery != NULL && options->recovery_id <= 0)) {
         g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT,
                             "Network, URL, output filename and completion required");
         return NULL;
@@ -716,6 +936,8 @@ sg_download_job_start(SgNetwork *network, GMainContext *context,
     job->on_progress = options->on_progress;
     job->on_done = options->on_done;
     job->user_data = options->user_data;
+    job->recovery = options->recovery;
+    job->recovery_id = options->recovery_id;
     job->total = -1;
     if (options->resume != NULL && *options->resume != NULL) {
         SgJobResume *token = *options->resume;
@@ -772,6 +994,7 @@ sg_download_job_free(SgDownloadJob *job)
 
     job->closing = TRUE;
     g_mutex_lock(&job->lock);
+    job->preserve_requested = job->recovery != NULL && !job->cancel_requested;
     job->stop = TRUE;
     g_cond_signal(&job->changed);
     g_mutex_unlock(&job->lock);
@@ -802,8 +1025,13 @@ sg_download_job_free(SgDownloadJob *job)
         g_source_unref(job->progress_timer);
     }
 
-    sg_job_resume_free(job->input_resume);
-    sg_job_resume_free(job->output_resume);
+    if (job->recovery != NULL && job->preserve_requested) {
+        sg_job_resume_release(job->input_resume);
+        sg_job_resume_release(job->output_resume);
+    } else {
+        sg_job_resume_free(job->input_resume);
+        sg_job_resume_free(job->output_resume);
+    }
     g_free(job->etag);
     g_free(job->effective_url);
     g_free(job->failure);

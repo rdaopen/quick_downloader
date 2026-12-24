@@ -1,4 +1,3 @@
-
 #ifndef SG_REPOSITORY_H
 #define SG_REPOSITORY_H
 

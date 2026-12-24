@@ -3,6 +3,7 @@
 
 #include <glib.h>
 #include "swiftget/sg_network.h"
+#include "swiftget/sg_recovery.h"
 
 G_BEGIN_DECLS
 
@@ -32,6 +33,7 @@ typedef struct {
     SgJobOutcome outcome;
     gboolean retryable;
     gboolean restart_required;
+    gboolean recovery_failed;
 } SgJobResult;
 
 typedef void (*SgJobProgressFunc)(const SgJobProgress *progress, gpointer data);
@@ -46,6 +48,8 @@ typedef struct {
     gpointer user_data;
     /* Optional pointer to owned resume token. Consumed on successful start. */
     SgJobResume **resume;
+    SgRecovery *recovery; /* optional; outlives the job */
+    gint64 recovery_id;
 } SgJobOptions;
 
 /* Owns one writer thread. The network and context must share the same owner
@@ -70,6 +74,9 @@ gboolean sg_download_job_cancel(SgDownloadJob *job);
  * A NULL token means the next attempt must restart from zero. */
 SgJobResume *sg_download_job_take_resume(SgDownloadJob *job);
 void sg_job_resume_free(SgJobResume *resume);
+/* Release the token without unlinking its durable, journal-owned file. */
+void sg_job_resume_release(SgJobResume *resume);
+SgJobResume *sg_job_resume_from_record(const SgRecoveryRecord *record);
 guint64 sg_job_resume_bytes(const SgJobResume *resume);
 gint64 sg_job_resume_total(const SgJobResume *resume);
 

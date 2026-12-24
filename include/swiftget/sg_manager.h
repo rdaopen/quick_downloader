@@ -32,6 +32,9 @@ typedef struct {
     glong timeout_ms;         /* 0 = no overall timeout */
     SgManagerEventFunc on_event;
     gpointer user_data;
+    /* Exact filename passed to sg_database_open; NULL keeps M5 in-memory mode.
+     * POSIX M6 uses a separate serialized connection to this same database. */
+    const gchar *recovery_path;
 } SgManagerOptions;
 
 /* Borrow database/network, own context ref and jobs. All calls must be on
@@ -51,6 +54,8 @@ gboolean sg_manager_retry(SgManager *manager, gint64 id, GError **error);
 /* Snapshot strings are borrowed until the next mutation or manager free. */
 gboolean sg_manager_get(SgManager *manager, gint64 id, SgManagerItem *out);
 guint sg_manager_active_count(const SgManager *manager);
+/* Caller owns the array of gint64 IDs, including restored downloads. */
+GArray *sg_manager_list_ids(SgManager *manager);
 gboolean sg_manager_is_terminal(gint status);
 const gchar *sg_manager_fault(const SgManager *manager);
 

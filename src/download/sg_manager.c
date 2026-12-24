@@ -2,6 +2,7 @@
 
 #include "swiftget/sg_manager.h"
 #include "swiftget/sg_download_job.h"
+#include "swiftget/sg_recovery.h"
 #include <gio/gio.h>
 
 #define MAX_RECORDS 1024U
@@ -29,6 +30,7 @@ typedef struct {
 struct SgManager {
     SgDatabase *database;
     SgNetwork *network;
+    SgRecovery *recovery;
     GMainContext *context;
     GThread *owner;
     SgManagerOptions options;
@@ -58,7 +60,8 @@ entry_free(gpointer data)
 {
     Entry *e = data;
     sg_download_job_free(e->job);
-    sg_job_resume_free(e->resume);
+    if (e->manager->recovery != NULL) sg_job_resume_release(e->resume);
+    else sg_job_resume_free(e->resume);
     g_free(e->url);
     g_free(e->destination);
     g_free(e->message);
@@ -103,7 +106,7 @@ persist(Entry *e)
     }
     GError *error = NULL;
     gboolean ok = sg_repository_update_progress(m->database, e->view.id,
-        e->view.status, e->view.total_bytes, (gint64) e->view.downloaded_bytes,
+        (SgDownloadStatus) e->view.status, e->view.total_bytes, (gint64) e->view.downloaded_bytes,
         &error);
     if (!ok) set_fault(m, error != NULL ? error->message : "Progress update failed");
     g_clear_error(&error);
@@ -116,7 +119,13 @@ set_state(Entry *e, gint status, const gchar *message)
 {
     e->view.status = status;
     set_message(e, message);
-    (void) persist(e);
+    if (persist(e) && e->manager->recovery != NULL &&
+        sg_manager_is_terminal(status)) {
+        GError *error = NULL;
+        if (!sg_recovery_forget(e->manager->recovery, e->view.id, &error))
+            set_fault(e->manager, error != NULL ? error->message : "Cannot retire recovery record");
+        g_clear_error(&error);
+    }
     notify(e);
 }
 
@@ -210,6 +219,7 @@ on_done(const SgJobResult *result, gpointer data)
     e->retryable = result->retryable;
     e->restart_required = result->restart_required;
     e->done = TRUE;
+    if (result->recovery_failed) set_fault(e->manager, result->message);
     set_message(e, result->message);
     /* Do not free the job or mutate network from inside its callback. */
     schedule_pump(e->manager);
@@ -320,7 +330,8 @@ start_entry(Entry *e)
         .url = e->url, .destination = e->destination,
         .timeout_ms = m->options.timeout_ms,
         .on_progress = on_progress, .on_done = on_done,
-        .user_data = e, .resume = &e->resume
+        .user_data = e, .resume = &e->resume,
+        .recovery = m->recovery, .recovery_id = e->view.id
     };
     GError *error = NULL;
     e->job = sg_download_job_start(m->network, m->context, &options, &error);
@@ -393,6 +404,130 @@ schedule_pump(SgManager *m)
     g_source_attach(m->pump, m->context);
 }
 
+/* Recovery transactions use the same database file and history ID.
+ * The M2 history remains authoritative for status; the journal alone
+ * determines which byte prefix is durable. */
+static gboolean
+track_entry(SgManager *m, gint64 id, const gchar *url, const gchar *destination,
+            GError **error)
+{
+    if (m->recovery == NULL) return TRUE;
+    GError *local = NULL;
+    if (!sg_recovery_track(m->recovery, id, url, destination, &local)) {
+        set_fault(m, local != NULL ? local->message : "Cannot track recovery row");
+        g_propagate_error(error, local);
+        return FALSE;
+    }
+    return TRUE;
+}
+
+static gboolean
+restore_terminal(SgManager *m, const SgRecoveryRecord *r, gint status,
+                 gint64 total, gint64 bytes, GError **error)
+{
+    if (!sg_repository_update_progress(m->database, r->id,
+            (SgDownloadStatus) status, total, bytes, error) ||
+        !sg_recovery_forget(m->recovery, r->id, error)) return FALSE;
+    Entry *e = g_new0(Entry, 1);
+    e->manager = m;
+    e->url = g_strdup(r->url != NULL ? r->url : "");
+    e->destination = g_strdup(r->destination != NULL ? r->destination : "");
+    e->view.id = r->id;
+    e->view.url = e->url;
+    e->view.destination = e->destination;
+    e->view.status = status;
+    e->view.total_bytes = total;
+    e->view.downloaded_bytes = (guint64) bytes;
+    set_message(e, status == SG_DOWNLOAD_COMPLETED ? "Recovered completed publication" :
+        status == SG_DOWNLOAD_CANCELLED ? "Recovered cancellation" : "Recovery rejected inconsistent destination");
+    g_ptr_array_add(m->entries, e);
+    return TRUE;
+}
+
+static gboolean
+restore_entries(SgManager *m, GError **error)
+{
+    GPtrArray *records = sg_recovery_load(m->recovery, error);
+    if (records == NULL) return FALSE;
+    gboolean ok = TRUE;
+    for (guint i = 0; ok && i < records->len; i++) {
+        SgRecoveryRecord *r = g_ptr_array_index(records, i);
+        if (sg_manager_is_terminal(r->status)) {
+            /* Crash between durable history commit and journal retirement. */
+            sg_recovery_discard_partial(r);
+            ok = sg_recovery_forget(m->recovery, r->id, error);
+            continue;
+        }
+        if (r->destination == NULL || r->url == NULL ||
+            !g_path_is_absolute(r->destination) || r->id <= 0) {
+            /* Do not manufacture a destination or touch unidentifiable files. */
+            ok = restore_terminal(m, r, SG_DOWNLOAD_FAILED, -1, 0, error);
+            continue;
+        }
+        if (r->cancel_intent) {
+            sg_recovery_discard_partial(r);
+            ok = restore_terminal(m, r, SG_DOWNLOAD_CANCELLED, -1, 0, error);
+            continue;
+        }
+        GError *publication_error = NULL;
+        if (sg_recovery_reconcile_publication(r, &publication_error)) {
+            ok = restore_terminal(m, r, SG_DOWNLOAD_COMPLETED,
+                                  r->total, (gint64) r->bytes, error);
+            continue;
+        }
+        if (publication_error != NULL) {
+            g_propagate_error(error, publication_error);
+            ok = FALSE;
+            break;
+        }
+        gchar *destination = g_canonicalize_filename(r->destination, NULL);
+        if (destination_reserved(m, destination, NULL) ||
+            g_file_test(destination, G_FILE_TEST_EXISTS) ||
+            g_file_test(destination, G_FILE_TEST_IS_SYMLINK)) {
+            sg_recovery_discard_partial(r);
+            ok = restore_terminal(m, r, SG_DOWNLOAD_FAILED, -1, 0, error);
+            g_free(destination);
+            continue;
+        }
+        if (!track_entry(m, r->id, r->url, destination, error)) {
+            g_free(destination);
+            ok = FALSE;
+            break;
+        }
+        SgJobResume *resume = sg_job_resume_from_record(r);
+        if (resume == NULL) {
+            sg_recovery_discard_partial(r);
+            if (!sg_recovery_clear_checkpoint(m->recovery, r->id, error)) {
+                g_free(destination);
+                ok = FALSE;
+                break;
+            }
+        }
+        Entry *e = g_new0(Entry, 1);
+        e->manager = m;
+        e->url = g_strdup(r->url);
+        e->destination = destination;
+        e->resume = resume;
+        e->view.id = r->id;
+        e->view.url = e->url;
+        e->view.destination = e->destination;
+        reset_progress(e);
+        gboolean paused = r->status == SG_DOWNLOAD_PAUSED || r->status == SG_DOWNLOAD_PAUSING;
+        e->view.status = paused ? SG_DOWNLOAD_PAUSED : SG_DOWNLOAD_QUEUED;
+        set_message(e, resume != NULL ? "Recovered durable prefix" : "Recovered; restart from zero");
+        g_ptr_array_add(m->entries, e);
+        if (!persist(e)) {
+            g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_FAILED,
+                m->fault != NULL ? m->fault : "Cannot persist recovered row");
+            ok = FALSE;
+            break;
+        }
+        if (!paused) g_queue_push_tail(&m->queue, e);
+    }
+    g_ptr_array_unref(records);
+    return ok;
+}
+
 SgManager *
 sg_manager_new(SgDatabase *database, SgNetwork *network,
                GMainContext *context, const SgManagerOptions *options,
@@ -414,8 +549,17 @@ sg_manager_new(SgDatabase *database, SgNetwork *network,
                                  : g_main_context_ref_thread_default();
     m->owner = g_thread_ref(g_thread_self());
     m->options = *options;
+    m->options.recovery_path = NULL; /* only used during construction */
     m->entries = g_ptr_array_new_with_free_func(entry_free);
     g_queue_init(&m->queue);
+    if (options->recovery_path != NULL) {
+        m->recovery = sg_recovery_open(options->recovery_path, error);
+        if (m->recovery == NULL || !restore_entries(m, error)) {
+            sg_manager_free(m);
+            return NULL;
+        }
+        if (!g_queue_is_empty(&m->queue)) schedule_pump(m);
+    }
     return m;
 }
 
@@ -429,6 +573,7 @@ sg_manager_free(SgManager *m)
     dispose_source(&m->wake);
     g_queue_clear(&m->queue);
     g_ptr_array_unref(m->entries);
+    sg_recovery_close(m->recovery);
     g_free(m->fault);
     g_main_context_unref(m->context);
     g_thread_unref(m->owner);
@@ -477,6 +622,10 @@ sg_manager_enqueue(SgManager *m, const gchar *url, const gchar *destination,
         return 0;
     }
 
+    if (!track_entry(m, id, url, path, error)) {
+        g_free(path);
+        return 0;
+    }
     Entry *e = g_new0(Entry, 1);
     e->manager = m;
     e->url = g_strdup(url);
@@ -519,12 +668,27 @@ sg_manager_resume(SgManager *m, gint64 id, GError **error)
     return TRUE;
 }
 
+static gboolean
+record_cancel(Entry *e, GError **error)
+{
+    SgManager *m = e->manager;
+    if (m->recovery == NULL) return TRUE;
+    GError *local = NULL;
+    if (!sg_recovery_set_cancel_intent(m->recovery, e->view.id, &local)) {
+        set_fault(m, local != NULL ? local->message : "Cannot persist cancellation");
+        g_propagate_error(error, local);
+        return FALSE;
+    }
+    return TRUE;
+}
+
 gboolean
 sg_manager_cancel(SgManager *m, gint64 id, GError **error)
 {
     Entry *e = find_for_mutation(m, id, error, TRUE);
     if (e == NULL) return FALSE;
     if (e->view.status == SG_DOWNLOAD_QUEUED || e->view.status == SG_DOWNLOAD_PAUSED) {
+        if (!record_cancel(e, error)) return FALSE;
         g_queue_remove(&m->queue, e);
         sg_job_resume_free(e->resume);
         e->resume = NULL;
@@ -536,13 +700,14 @@ sg_manager_cancel(SgManager *m, gint64 id, GError **error)
     if (e->job != NULL && !e->done && !e->cancel_requested &&
         sg_download_job_cancel(e->job)) {
         e->cancel_requested = TRUE;
+        if (!record_cancel(e, error)) return FALSE;
         set_message(e, "Cancelling; waiting for cleanup");
         notify(e);
         return TRUE;
     }
     if (e->done && e->outcome == SG_JOB_PAUSED) {
         e->cancel_requested = TRUE;
-        return TRUE;
+        return record_cancel(e, error);
     }
     return invalid_transition(error);
 }
@@ -554,6 +719,7 @@ sg_manager_retry(SgManager *m, gint64 id, GError **error)
     if (e == NULL) return FALSE;
     if (e->view.status != SG_DOWNLOAD_FAILED ||
         destination_reserved(m, e->destination, e)) return invalid_transition(error);
+    if (!track_entry(m, e->view.id, e->url, e->destination, error)) return FALSE;
     e->view.retries = 0;
     e->fresh_fallback_used = FALSE;
     requeue(e, 0, "Manual retry queued");
@@ -582,4 +748,16 @@ sg_manager_fault(const SgManager *m)
 {
     g_return_val_if_fail(owner_ok(m), NULL);
     return m->fault;
+}
+
+GArray *
+sg_manager_list_ids(SgManager *m)
+{
+    g_return_val_if_fail(owner_ok(m), NULL);
+    GArray *ids = g_array_sized_new(FALSE, FALSE, sizeof(gint64), m->entries->len);
+    for (guint i = 0; i < m->entries->len; i++) {
+        Entry *e = g_ptr_array_index(m->entries, i);
+        g_array_append_val(ids, e->view.id);
+    }
+    return ids;
 }

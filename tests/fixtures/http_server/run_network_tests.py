@@ -90,10 +90,67 @@ class FixtureHandler(BaseHTTPRequestHandler):
         self.wfile.write(body[65536:])
         self.wfile.flush()
 
+    def crash_fixture(self, name):
+        original = b"A" * 65536 + b"B" * 65536
+        changed = b"C" * len(original)
+        etag = '"m6-original"'
+        range_value = self.headers.get("Range")
+        with self.server.m5_lock:
+            key = "crash:" + name
+            state = self.server.m5_requests.setdefault(key, {"full": 0, "ranges": 0})
+            if range_value:
+                state["ranges"] += 1
+            else:
+                state["full"] += 1
+            full_count = state["full"]
+            range_count = state["ranges"]
+        if range_value:
+            if name in ("missing", "short", "no-etag", "replaced"):
+                self.send_fixture(400, b"expected a clean restart")
+                return
+            try:
+                if not range_value.startswith("bytes=") or not range_value.endswith("-"):
+                    raise ValueError()
+                start = int(range_value[6:-1])
+                if not 0 < start <= 65536 or self.headers.get("If-Range") != etag:
+                    raise ValueError()
+            except ValueError:
+                self.send_fixture(416, b"invalid range")
+                return
+            if name == "changed":
+                self.send_fixture(200, changed, ETag='"m6-changed"')
+            else:
+                self.send_fixture(206, original[start:], ETag=etag,
+                                  Content_Range=f"bytes {start}-{len(original)-1}/{len(original)}")
+            return
+        if full_count > 1:
+            if name == "valid":
+                self.send_fixture(409, b"recovery should resume the durable prefix")
+                return
+            body = changed if name == "changed" and range_count else original
+            headers = {} if name == "no-etag" else {
+                "ETag": '"m6-changed"' if body == changed else etag}
+            self.send_fixture(200, body, **headers)
+            return
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(original)))
+        self.send_header("Connection", "close")
+        if name != "no-etag":
+            self.send_header("ETag", etag)
+        self.end_headers()
+        self.close_connection = True
+        self.wfile.write(original[:65536])
+        self.wfile.flush()
+        time.sleep(6)
+        self.wfile.write(original[65536:])
+        self.wfile.flush()
+
     def do_GET(self):
         path = urlsplit(self.path).path
         try:
-            if path.startswith("/m5/range-"):
+            if path.startswith("/m6/crash-"):
+                self.crash_fixture(path[len("/m6/crash-"):])
+            elif path.startswith("/m5/range-"):
                 self.range_fixture(path[len("/m5/range-"):])
             elif path in ("/m5/retry", "/m5/retry-exhausted", "/m5/manual-retry"):
                 with self.server.m5_lock:

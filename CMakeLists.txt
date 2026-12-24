@@ -52,6 +52,7 @@ add_library(swiftget_core STATIC
     src/network/sg_network.c
     src/download/sg_download_job.c
     src/download/sg_manager.c
+    src/download/sg_recovery.c
 )
 
 set_target_properties(swiftget_core PROPERTIES OUTPUT_NAME swiftget)
@@ -121,5 +122,27 @@ if(BUILD_TESTING)
             $<TARGET_FILE:test_manager>
     )
     set_tests_properties(manager_tests PROPERTIES TIMEOUT 100)
+
+    if(UNIX)
+        add_executable(test_recovery tests/test_recovery.c)
+        target_link_libraries(test_recovery PRIVATE swiftget_core SQLite::SQLite3 sg_warnings)
+        add_test(NAME recovery_tests
+            COMMAND
+                ${Python3_EXECUTABLE}
+                "${PROJECT_SOURCE_DIR}/tests/fixtures/http_server/run_network_tests.py"
+                $<TARGET_FILE:test_recovery>
+        )
+        set_tests_properties(recovery_tests PROPERTIES TIMEOUT 100)
+
+        if(SG_BUILD_CLI)
+            add_test(NAME recovery_crash_tests
+                COMMAND
+                    ${Python3_EXECUTABLE}
+                    "${PROJECT_SOURCE_DIR}/tests/test_recovery_crash.py"
+                    $<TARGET_FILE:swiftget-cli>
+            )
+            set_tests_properties(recovery_crash_tests PROPERTIES TIMEOUT 120)
+        endif()
+    endif()
 
 endif()
