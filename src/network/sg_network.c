@@ -16,6 +16,10 @@ typedef struct {
     gboolean identity_encoding;
     gboolean has_content_range;
     gboolean headers_delivered;
+    gchar *etag;
+    gchar *content_range;
+    gboolean seen_etag;
+    struct curl_slist *request_headers;
     gboolean receive_paused;
     SgNetworkDoneFunc on_done;
     gpointer user_data;
@@ -188,23 +192,37 @@ on_curl_timer(CURLM *multi, long timeout_ms, void *client_data)
     }
 
     guint interval = (guint64) timeout_ms > G_MAXUINT
-    ? G_MAXUINT : (guint) timeout_ms;
-
-    /* Prevent repeated zero-delay timers from monopolizing
-     * the GLib main context while a transfer is paused. */
-    if (interval == 0) {
-        interval = 1;
-    }
+        ? G_MAXUINT : (guint) timeout_ms;
 
     /* Even a zero timeout gets a source; never recursively call curl from
      * its own timer callback. */
-    network->timer = g_timeout_source_new(interval);
+    /* Avoid a constantly ready zero timer starving other GLib work. */
+    network->timer = g_timeout_source_new(MAX(interval, 1U));
     g_source_set_callback(network->timer, on_timeout, network, NULL);
     if (g_source_attach(network->timer, network->context) == 0) {
         clear_timer(network);
         return -1;
     }
     return 0;
+}
+
+gboolean
+sg_network_strong_etag(const gchar *value)
+{
+    if (value == NULL) {
+        return FALSE;
+    }
+    gsize n = strlen(value);
+    if (n < 2 || value[0] != '"' || value[n - 1] != '"') {
+        return FALSE;
+    }
+    for (gsize i = 1; i + 1 < n; i++) {
+        guchar c = (guchar) value[i];
+        if (c < 0x21 || c == 0x22 || c > 0x7e) {
+            return FALSE;
+        }
+    }
+    return TRUE;
 }
 
 static SgNetworkResponse
@@ -215,12 +233,17 @@ response_info(SgTransfer *transfer)
     (void) curl_easy_getinfo(transfer->easy, CURLINFO_RESPONSE_CODE, &status);
     (void) curl_easy_getinfo(transfer->easy, CURLINFO_CONTENT_LENGTH_DOWNLOAD_T,
                             &length);
+    char *effective = NULL;
+    (void) curl_easy_getinfo(transfer->easy, CURLINFO_EFFECTIVE_URL, &effective);
     SgNetworkResponse info = {
         .http_status = status,
         .content_length = length < 0 || (guint64) length > G_MAXINT64
             ? -1 : (gint64) length,
         .identity_encoding = transfer->identity_encoding,
-        .has_content_range = transfer->has_content_range
+        .has_content_range = transfer->has_content_range,
+        .etag = transfer->etag,
+        .content_range = transfer->content_range,
+        .effective_url = effective
     };
     return info;
 }
@@ -238,6 +261,9 @@ on_header(char *data, gsize size, gsize count, void *user_data)
         transfer->identity_encoding = TRUE;
         transfer->has_content_range = FALSE;
         transfer->headers_delivered = FALSE;
+        transfer->seen_etag = FALSE;
+        g_clear_pointer(&transfer->etag, g_free);
+        g_clear_pointer(&transfer->content_range, g_free);
     } else if (length >= 17 &&
                g_ascii_strncasecmp(data, "Content-Encoding:", 17) == 0) {
         gchar *value = g_strndup(data + 17, length - 17);
@@ -248,7 +274,26 @@ on_header(char *data, gsize size, gsize count, void *user_data)
         g_free(value);
     } else if (length >= 14 &&
                g_ascii_strncasecmp(data, "Content-Range:", 14) == 0) {
+        if (!transfer->has_content_range) {
+            transfer->content_range = g_strndup(data + 14, length - 14);
+            g_strstrip(transfer->content_range);
+        } else {
+            g_clear_pointer(&transfer->content_range, g_free);
+        }
         transfer->has_content_range = TRUE;
+    } else if (length >= 5 && g_ascii_strncasecmp(data, "ETag:", 5) == 0) {
+        if (!transfer->seen_etag) {
+            gchar *value = g_strndup(data + 5, length - 5);
+            g_strstrip(value);
+            if (sg_network_strong_etag(value)) {
+                transfer->etag = value;
+            } else {
+                g_free(value);
+            }
+        } else {
+            g_clear_pointer(&transfer->etag, g_free);
+        }
+        transfer->seen_etag = TRUE;
     }
     return length;
 }
@@ -318,7 +363,34 @@ transfer_free(SgTransfer *transfer)
     if (transfer->easy != NULL) {
         curl_easy_cleanup(transfer->easy);
     }
+    curl_slist_free_all(transfer->request_headers);
+    g_free(transfer->etag);
+    g_free(transfer->content_range);
     g_free(transfer);
+}
+
+static gboolean
+is_retryable(SgTransferStatus status, CURLcode code, long http)
+{
+    if (status == SG_TRANSFER_HTTP_ERROR) {
+        return http == 408 || http == 500 || http == 502 ||
+            http == 503 || http == 504;
+    }
+    if (status != SG_TRANSFER_NETWORK_ERROR) {
+        return FALSE;
+    }
+    switch (code) {
+    case CURLE_COULDNT_RESOLVE_HOST:
+    case CURLE_COULDNT_CONNECT:
+    case CURLE_OPERATION_TIMEDOUT:
+    case CURLE_SEND_ERROR:
+    case CURLE_RECV_ERROR:
+    case CURLE_GOT_NOTHING:
+    case CURLE_PARTIAL_FILE:
+        return TRUE;
+    default:
+        return FALSE;
+    }
 }
 
 static void
@@ -341,7 +413,8 @@ report_transfer(SgTransfer *transfer, SgTransferStatus status,
         .transport_code = (gint) code,
         .received_bytes = transfer->received_bytes,
         .message = message,
-        .response = response_info(transfer)
+        .response = response_info(transfer),
+        .retryable = is_retryable(status, code, http_status)
     };
 
     transfer->on_done(transfer->id, &result, transfer->user_data);
@@ -619,7 +692,8 @@ sg_network_get(SgNetwork *network, const SgNetworkRequest *request,
         return 0;
     }
     if (request == NULL || request->on_done == NULL ||
-        request->timeout_ms < 0 ||
+        request->timeout_ms < 0 || request->range_start < 0 ||
+        (request->range_start > 0 && !sg_network_strong_etag(request->if_range)) ||
         (request->on_data != NULL && request->on_chunk != NULL)) {
         g_set_error_literal(error, SG_NETWORK_ERROR,
                             SG_NETWORK_ERROR_INVALID_ARGUMENT,
@@ -661,6 +735,22 @@ sg_network_get(SgNetwork *network, const SgNetworkRequest *request,
 
     SG_EASY_OPTION(CURLOPT_URL, request->url);
     SG_EASY_OPTION(CURLOPT_HTTPGET, 1L);
+    if (request->range_start > 0) {
+        gchar *range = g_strdup_printf("%" G_GINT64_FORMAT "-", request->range_start);
+        code = curl_easy_setopt(transfer->easy, CURLOPT_RANGE, range);
+        g_free(range);
+        if (code != CURLE_OK) {
+            goto option_failed;
+        }
+        gchar *header = g_strconcat("If-Range: ", request->if_range, NULL);
+        transfer->request_headers = curl_slist_append(NULL, header);
+        g_free(header);
+        if (transfer->request_headers == NULL) {
+            code = CURLE_OUT_OF_MEMORY;
+            goto option_failed;
+        }
+        SG_EASY_OPTION(CURLOPT_HTTPHEADER, transfer->request_headers);
+    }
     SG_EASY_OPTION(CURLOPT_PRIVATE, transfer);
     SG_EASY_OPTION(CURLOPT_ERRORBUFFER, transfer->error_buffer);
     SG_EASY_OPTION(CURLOPT_WRITEFUNCTION, on_body);
@@ -670,7 +760,7 @@ sg_network_get(SgNetwork *network, const SgNetworkRequest *request,
     SG_EASY_OPTION(CURLOPT_NOSIGNAL, 1L);
     SG_EASY_OPTION(CURLOPT_CONNECTTIMEOUT_MS, 10000L);
     SG_EASY_OPTION(CURLOPT_TIMEOUT_MS, request->timeout_ms);
-    SG_EASY_OPTION(CURLOPT_FOLLOWLOCATION, 1L);
+    SG_EASY_OPTION(CURLOPT_FOLLOWLOCATION, request->range_start > 0 ? 0L : 1L);
     SG_EASY_OPTION(CURLOPT_MAXREDIRS, 5L);
     SG_EASY_OPTION(CURLOPT_FAILONERROR, 1L);
     SG_EASY_OPTION(CURLOPT_SSL_VERIFYPEER, 1L);

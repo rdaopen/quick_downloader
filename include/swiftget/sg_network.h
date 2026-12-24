@@ -18,6 +18,7 @@ typedef enum {
 
 #define SG_NETWORK_ERROR (sg_network_error_quark())
 GQuark sg_network_error_quark(void);
+gboolean sg_network_strong_etag(const gchar *value);
 
 typedef enum {
     SG_TRANSFER_SUCCESS,
@@ -33,6 +34,9 @@ typedef struct {
     gint64 content_length;    /* -1 when unknown */
     gboolean identity_encoding;
     gboolean has_content_range;
+    const gchar *etag; /* borrowed, strong ETag only */
+    const gchar *content_range; /* borrowed, NULL if absent or ambiguous */
+    const gchar *effective_url; /* borrowed for callback duration */
 } SgNetworkResponse;
 
 typedef enum {
@@ -48,6 +52,7 @@ typedef struct {
     guint64 received_bytes; /* bytes accepted by the body callback */
     const gchar *message;  /* borrowed; valid only during completion */
     SgNetworkResponse response;
+    gboolean retryable;
 } SgTransferResult;
 
 /* Borrowed chunk; consume/copy all bytes before returning TRUE.
@@ -77,6 +82,8 @@ typedef struct {
     gpointer user_data;
     SgNetworkHeadersFunc on_headers; /* optional */
     SgNetworkChunkFunc on_chunk;     /* optional; mutually exclusive with on_data */
+    gint64 range_start; /* 0 for full GET; positive for open-ended range */
+    const gchar *if_range; /* required strong ETag for range requests */
 } SgNetworkRequest;
 
 /*

@@ -1,92 +1,164 @@
 #include <stdlib.h>
 #include <glib.h>
+#ifdef G_OS_UNIX
+#include <glib-unix.h>
+#include <signal.h>
+#endif
 
 #include "swiftget/sg_core.h"
+#include "swiftget/sg_database.h"
 #include "swiftget/sg_network.h"
-#include "swiftget/sg_download_job.h"
+#include "swiftget/sg_manager.h"
 
 typedef struct {
+    SgManager *manager;
     GMainLoop *loop;
+    GArray *ids;
     gboolean success;
+    gboolean interrupted;
 } Cli;
 
 static void
-progress(const SgJobProgress *progress, gpointer data)
+event(const SgManagerItem *item, gpointer data)
 {
     (void) data;
-    if (progress->total_bytes > 0) {
-        gdouble percent = 100.0 * (gdouble) progress->written_bytes /
-            (gdouble) progress->total_bytes;
-        g_printerr("\r%6.1f%%  %" G_GUINT64_FORMAT "/%" G_GINT64_FORMAT
-                   " bytes  %.2f MiB/s   ",
-                   percent, progress->written_bytes, progress->total_bytes,
-                   (gdouble) progress->speed_bytes_sec / (1024.0 * 1024.0));
-    } else {
-        g_printerr("\r%" G_GUINT64_FORMAT " bytes  %.2f MiB/s   ",
-                   progress->written_bytes,
-                   (gdouble) progress->speed_bytes_sec / (1024.0 * 1024.0));
+    if (item->status == SG_DOWNLOAD_COMPLETED) {
+        g_print("Saved: %s (%" G_GUINT64_FORMAT " bytes)\n",
+                item->destination, item->downloaded_bytes);
+    } else if (item->status == SG_DOWNLOAD_FAILED ||
+               item->status == SG_DOWNLOAD_CANCELLED) {
+        g_printerr("%s: %s\n", item->destination, item->message);
+    } else if (item->status == SG_DOWNLOAD_QUEUED && item->retries > 0) {
+        g_printerr("%s: %s (retry %u)\n", item->destination, item->message, item->retries);
     }
 }
 
-static void
-completed(const SgJobResult *result, gpointer data)
+static gboolean
+check_finished(gpointer data)
 {
     Cli *cli = data;
-    cli->success = result->success;
-    g_printerr("\n");
-    if (result->success) {
-        g_print("Saved: %s\nBytes: %" G_GUINT64_FORMAT
-                "\nPeak queued/in-flight payload: %" G_GSIZE_FORMAT
-                " bytes\nBackpressure pauses: %" G_GUINT64_FORMAT "\n",
-                result->destination, result->written_bytes,
-                result->peak_buffered_bytes, result->backpressure_pauses);
-    } else {
-        g_printerr("Download failed: %s\n", result->message);
+    const gchar *fault = sg_manager_fault(cli->manager);
+    if (fault != NULL) {
+        g_printerr("Database fault: %s\n", fault);
+        cli->success = FALSE;
+        g_main_loop_quit(cli->loop);
+        return G_SOURCE_CONTINUE;
     }
+    gboolean success = !cli->interrupted;
+    for (guint i = 0; i < cli->ids->len; i++) {
+        SgManagerItem item;
+        gint64 id = g_array_index(cli->ids, gint64, i);
+        if (!sg_manager_get(cli->manager, id, &item) ||
+            !sg_manager_is_terminal(item.status)) return G_SOURCE_CONTINUE;
+        if (item.status != SG_DOWNLOAD_COMPLETED) success = FALSE;
+    }
+    cli->success = success;
     g_main_loop_quit(cli->loop);
+    return G_SOURCE_CONTINUE;
 }
+
+#ifdef G_OS_UNIX
+static gboolean
+interrupt(gpointer data)
+{
+    Cli *cli = data;
+    cli->interrupted = TRUE;
+    for (guint i = 0; i < cli->ids->len; i++) {
+        gint64 id = g_array_index(cli->ids, gint64, i);
+        SgManagerItem item;
+        if (sg_manager_get(cli->manager, id, &item) &&
+            !sg_manager_is_terminal(item.status)) {
+            (void) sg_manager_cancel(cli->manager, id, NULL);
+        }
+    }
+    return G_SOURCE_CONTINUE;
+}
+#endif
 
 int
 main(int argc, char *argv[])
 {
-    if (argc != 3) {
-        g_printerr("Usage: %s HTTP_URL OUTPUT_FILE\n", argv[0]);
+    gint jobs = 3;
+    gint retries = 2;
+    gchar *database_path = NULL;
+    GOptionEntry options[] = {
+        { "jobs", 'j', 0, G_OPTION_ARG_INT, &jobs, "Concurrent downloads (1-16)", "N" },
+        { "retries", 0, 0, G_OPTION_ARG_INT, &retries, "Additional retry attempts (0-10)", "N" },
+        { "database", 0, 0, G_OPTION_ARG_FILENAME, &database_path, "SQLite database path", "FILE" },
+        { NULL, 0, 0, G_OPTION_ARG_NONE, NULL, NULL, NULL }
+    };
+    GError *error = NULL;
+    GOptionContext *args = g_option_context_new("HTTP_URL OUTPUT_FILE [HTTP_URL OUTPUT_FILE ...]");
+    g_option_context_add_main_entries(args, options, NULL);
+    if (!g_option_context_parse(args, &argc, &argv, &error) ||
+        argc < 3 || (argc - 1) % 2 != 0 || jobs < 1 || jobs > 16 ||
+        retries < 0 || retries > 10) {
+        gchar *help = g_option_context_get_help(args, TRUE, NULL);
+        g_printerr("%s\n%s", error != NULL ? error->message : "Invalid arguments", help);
+        g_free(help);
+        g_clear_error(&error);
+        g_option_context_free(args);
+        g_free(database_path);
         return EXIT_FAILURE;
     }
+    g_option_context_free(args);
 
     if (!sg_core_init()) {
+        g_free(database_path);
         return EXIT_FAILURE;
     }
-    GError *error = NULL;
-    GMainContext *context = g_main_context_default();
-    SgNetwork *network = sg_network_new(context, &error);
-    if (network == NULL) {
-        g_printerr("Cannot initialize network: %s\n", error->message);
+    SgDatabase *database = database_path != NULL
+        ? sg_database_open(database_path, &error) : sg_database_open_default(&error);
+    g_free(database_path);
+    if (database == NULL) {
+        g_printerr("Database initialization failed: %s\n", error != NULL ? error->message : "Unknown error");
         g_clear_error(&error);
         sg_core_shutdown();
         return EXIT_FAILURE;
     }
-    Cli cli = { .loop = g_main_loop_new(context, FALSE) };
 
-    SgJobOptions options = {
-        .url = argv[1],
-        .destination = argv[2],
-        .timeout_ms = 0,
-        .on_progress = progress,
-        .on_done = completed,
-        .user_data = &cli
-    };
-    SgDownloadJob *job = sg_download_job_start(network, context, &options, &error);
-    if (job != NULL) {
-        g_main_loop_run(cli.loop);
-        sg_download_job_free(job);
-    } else {
-        g_printerr("Cannot start download: %s\n", error->message);
+    GMainContext *context = g_main_context_default();
+    SgNetwork *network = sg_network_new(context, &error);
+    if (network == NULL) {
+        g_printerr("Network initialization failed: %s\n", error != NULL ? error->message : "Unknown error");
         g_clear_error(&error);
+        sg_database_close(database);
+        sg_core_shutdown();
+        return EXIT_FAILURE;
     }
 
+    Cli cli = { .loop = g_main_loop_new(context, FALSE),
+                .ids = g_array_new(FALSE, FALSE, sizeof(gint64)) };
+    SgManagerOptions config = { .max_active = (guint) jobs,
+        .max_retries = (guint) retries, .on_event = event, .user_data = &cli };
+    cli.manager = sg_manager_new(database, network, context, &config, &error);
+    gboolean valid = cli.manager != NULL;
+    for (gint i = 1; valid && i < argc; i += 2) {
+        gint64 id = sg_manager_enqueue(cli.manager, argv[i], argv[i + 1], &error);
+        if (id <= 0) valid = FALSE;
+        else g_array_append_val(cli.ids, id);
+    }
+    if (valid) {
+        guint poll_id = g_timeout_add(100, check_finished, &cli);
+#ifdef G_OS_UNIX
+        guint signal_id = g_unix_signal_add(SIGINT, interrupt, &cli);
+#endif
+        g_main_loop_run(cli.loop);
+#ifdef G_OS_UNIX
+        g_source_remove(signal_id);
+#endif
+        g_source_remove(poll_id);
+    } else {
+        g_printerr("Cannot queue downloads: %s\n", error != NULL ? error->message : "Unknown error");
+        for (guint i = 0; i < cli.ids->len; i++)
+            (void) sg_manager_cancel(cli.manager, g_array_index(cli.ids, gint64, i), NULL);
+        g_clear_error(&error);
+    }
+    sg_manager_free(cli.manager);
+    g_array_unref(cli.ids);
     g_main_loop_unref(cli.loop);
     sg_network_free(network);
+    sg_database_close(database);
     sg_core_shutdown();
     return cli.success ? EXIT_SUCCESS : EXIT_FAILURE;
 }

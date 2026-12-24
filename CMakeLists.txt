@@ -51,6 +51,7 @@ add_library(swiftget_core STATIC
     src/core/sg_repository.c
     src/network/sg_network.c
     src/download/sg_download_job.c
+    src/download/sg_manager.c
 )
 
 set_target_properties(swiftget_core PROPERTIES OUTPUT_NAME swiftget)
@@ -110,5 +111,15 @@ if(BUILD_TESTING)
             $<TARGET_FILE:test_download>
     )
     set_tests_properties(download_tests PROPERTIES TIMEOUT 100)
+
+    add_executable(test_manager tests/test_manager.c)
+    target_link_libraries(test_manager PRIVATE swiftget_core SQLite::SQLite3 sg_warnings)
+    add_test(NAME manager_tests
+        COMMAND
+            ${Python3_EXECUTABLE}
+            "${PROJECT_SOURCE_DIR}/tests/fixtures/http_server/run_network_tests.py"
+            $<TARGET_FILE:test_manager>
+    )
+    set_tests_properties(manager_tests PROPERTIES TIMEOUT 100)
 
 endif()
