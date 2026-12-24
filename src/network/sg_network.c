@@ -1,0 +1,644 @@
+#define G_LOG_DOMAIN "SwiftGet-Network"
+
+#include "swiftget/sg_network.h"
+#include "swiftget/sg_core.h"
+#include "swiftget/sg_version.h"
+
+#include <curl/curl.h>
+
+typedef struct {
+    SgTransferId id;
+    CURL *easy;
+    SgNetworkDataFunc on_data;
+    SgNetworkDoneFunc on_done;
+    gpointer user_data;
+    guint64 received_bytes;
+    gboolean sink_error;
+    gchar error_buffer[CURL_ERROR_SIZE];
+} SgTransfer;
+
+typedef struct {
+    SgNetwork *network;
+    curl_socket_t socket;
+} SgSocketWatch;
+
+struct SgNetwork {
+    CURLM *multi;
+    GMainContext *context;
+    GThread *owner;
+    GHashTable *sockets;   /* socket -> owned GSource */
+    GHashTable *transfers; /* address of transfer id -> owned SgTransfer */
+    GSource *timer;
+    SgTransferId next_id;
+    gboolean busy;
+    gboolean failed;
+    gboolean closing;
+};
+
+G_DEFINE_QUARK(sg-network-error-quark, sg_network_error)
+
+static void drive(SgNetwork *network, curl_socket_t socket, int flags);
+
+static void
+destroy_source(gpointer data)
+{
+    GSource *source = data;
+    g_source_destroy(source);
+    g_source_unref(source);
+}
+
+static void
+clear_timer(SgNetwork *network)
+{
+    if (network->timer != NULL) {
+        GSource *source = network->timer;
+        network->timer = NULL;
+        destroy_source(source);
+    }
+}
+
+static gboolean
+on_socket_ready(GIOChannel *channel, GIOCondition condition, gpointer data)
+{
+    (void) channel;
+
+    /* libcurl can replace/destroy this watch inside drive(). */
+    const SgSocketWatch *watch = data;
+    SgNetwork *network = watch->network;
+    curl_socket_t socket = watch->socket;
+
+    int flags = 0;
+    if ((condition & G_IO_IN) != 0) {
+        flags |= CURL_CSELECT_IN;
+    }
+    if ((condition & G_IO_OUT) != 0) {
+        flags |= CURL_CSELECT_OUT;
+    }
+    if ((condition & (G_IO_ERR | G_IO_HUP | G_IO_NVAL)) != 0) {
+        flags |= CURL_CSELECT_ERR;
+    }
+
+    drive(network, socket, flags);
+    return G_SOURCE_CONTINUE;
+}
+
+static int
+on_curl_socket(CURL *easy, curl_socket_t socket, int what,
+               void *client_data, void *socket_data)
+{
+    (void) easy;
+    (void) socket_data;
+
+    SgNetwork *network = client_data;
+    gpointer key = GSIZE_TO_POINTER((gsize) socket);
+
+    /* Remove previous source before changing interest. The map, not curl,
+     * owns the source. No curl_multi_assign() is necessary. */
+    g_hash_table_remove(network->sockets, key);
+
+    if (what == CURL_POLL_REMOVE || what == CURL_POLL_NONE ||
+        network->closing || network->failed) {
+        return 0;
+    }
+
+    GIOCondition condition = G_IO_ERR | G_IO_HUP | G_IO_NVAL;
+    switch (what) {
+    case CURL_POLL_IN:
+        condition |= G_IO_IN;
+        break;
+    case CURL_POLL_OUT:
+        condition |= G_IO_OUT;
+        break;
+    case CURL_POLL_INOUT:
+        condition |= G_IO_IN | G_IO_OUT;
+        break;
+    default:
+        return -1;
+    }
+
+#ifdef G_OS_WIN32
+    /* GLib's Win32 GIOChannel constructor accepts gint. Reject a handle
+     * that cannot be represented instead of silently truncating SOCKET. */
+    if ((guint64) socket > (guint64) G_MAXINT) {
+        return -1;
+    }
+    GIOChannel *channel = g_io_channel_win32_new_socket((gint) socket);
+#else
+    GIOChannel *channel = g_io_channel_unix_new(socket);
+#endif
+    if (channel == NULL) {
+        return -1;
+    }
+
+    /* libcurl, not GLib, owns and closes the socket. */
+    g_io_channel_set_close_on_unref(channel, FALSE);
+    GSource *source = g_io_create_watch(channel, condition);
+    g_io_channel_unref(channel);
+    if (source == NULL) {
+        return -1;
+    }
+
+    SgSocketWatch *watch = g_new(SgSocketWatch, 1);
+    watch->network = network;
+    watch->socket = socket;
+    g_source_set_callback(source, G_SOURCE_FUNC(on_socket_ready),
+                          watch, g_free);
+    if (g_source_attach(source, network->context) == 0) {
+        destroy_source(source);
+        return -1;
+    }
+
+    g_hash_table_insert(network->sockets, key, source);
+    return 0;
+}
+
+static gboolean
+on_timeout(gpointer data)
+{
+    SgNetwork *network = data;
+
+    /* Release our reference before driving curl: it can install a new timer. */
+    GSource *fired = network->timer;
+    network->timer = NULL;
+    if (fired != NULL) {
+        g_source_unref(fired);
+    }
+
+    drive(network, CURL_SOCKET_TIMEOUT, 0);
+    return G_SOURCE_REMOVE;
+}
+
+static int
+on_curl_timer(CURLM *multi, long timeout_ms, void *client_data)
+{
+    (void) multi;
+
+    SgNetwork *network = client_data;
+    clear_timer(network);
+
+    if (timeout_ms < 0 || network->closing || network->failed) {
+        return 0;
+    }
+
+    guint interval = (guint64) timeout_ms > G_MAXUINT
+        ? G_MAXUINT : (guint) timeout_ms;
+
+    /* Even a zero timeout gets a source; never recursively call curl from
+     * its own timer callback. */
+    network->timer = g_timeout_source_new(interval);
+    g_source_set_callback(network->timer, on_timeout, network, NULL);
+    if (g_source_attach(network->timer, network->context) == 0) {
+        clear_timer(network);
+        return -1;
+    }
+    return 0;
+}
+
+static gsize
+on_body(char *data, gsize size, gsize count, void *user_data)
+{
+    SgTransfer *transfer = user_data;
+    if (size != 0 && count > G_MAXSIZE / size) {
+        transfer->sink_error = TRUE;
+        return 0;
+    }
+    gsize length = size * count;
+
+    /* Don't forward redirect/error response bodies to a future file sink. */
+    long status = 0;
+    if (curl_easy_getinfo(transfer->easy, CURLINFO_RESPONSE_CODE, &status)
+        != CURLE_OK || status < 200 || status >= 300) {
+        return length;
+    }
+
+    if ((guint64) length > G_MAXUINT64 - transfer->received_bytes ||
+        (transfer->on_data != NULL &&
+         !transfer->on_data(transfer->id, (const guint8 *) data,
+                            length, transfer->user_data))) {
+        transfer->sink_error = TRUE;
+        return 0;
+    }
+
+    transfer->received_bytes += (guint64) length;
+    return length;
+}
+
+static void
+transfer_free(SgTransfer *transfer)
+{
+    if (transfer->easy != NULL) {
+        curl_easy_cleanup(transfer->easy);
+    }
+    g_free(transfer);
+}
+
+static void
+report_transfer(SgTransfer *transfer, SgTransferStatus status,
+                CURLcode code, const gchar *override_message)
+{
+    long http_status = 0;
+    (void) curl_easy_getinfo(transfer->easy, CURLINFO_RESPONSE_CODE,
+                            &http_status);
+
+    const gchar *message = override_message;
+    if (message == NULL) {
+        message = transfer->error_buffer[0] != '\0'
+            ? transfer->error_buffer : curl_easy_strerror(code);
+    }
+
+    SgTransferResult result = {
+        .status = status,
+        .http_status = http_status,
+        .transport_code = (gint) code,
+        .received_bytes = transfer->received_bytes,
+        .message = message
+    };
+
+    transfer->on_done(transfer->id, &result, transfer->user_data);
+    transfer_free(transfer);
+}
+
+static void
+fail_engine(SgNetwork *network, const gchar *message)
+{
+    /* Called only outside libcurl callbacks, with busy == TRUE.
+     * Stop all sources before tearing down the multi handle. */
+    network->failed = TRUE;
+    clear_timer(network);
+    g_hash_table_remove_all(network->sockets);
+
+    GList *pending = g_hash_table_get_values(network->transfers);
+    for (GList *item = pending; item != NULL; item = item->next) {
+        SgTransfer *transfer = item->data;
+        CURLMcode code = curl_multi_remove_handle(network->multi,
+                                                  transfer->easy);
+        if (code != CURLM_OK) {
+            g_warning("Failed to detach transfer: %s",
+                      curl_multi_strerror(code));
+        }
+    }
+    curl_multi_cleanup(network->multi);
+    network->multi = NULL;
+    g_hash_table_remove_all(network->transfers);
+
+    for (GList *item = pending; item != NULL; item = item->next) {
+        report_transfer(item->data, SG_TRANSFER_ENGINE_ERROR,
+                        CURLE_FAILED_INIT, message);
+    }
+    g_list_free(pending);
+}
+
+static gboolean
+detach_transfer(SgNetwork *network, SgTransfer *transfer)
+{
+    CURLMcode code = curl_multi_remove_handle(network->multi, transfer->easy);
+    if (code != CURLM_OK) {
+        fail_engine(network, curl_multi_strerror(code));
+        return FALSE;
+    }
+    g_hash_table_remove(network->transfers, &transfer->id);
+    return TRUE;
+}
+
+static void
+collect_completed(SgNetwork *network)
+{
+    int remaining = 0;
+    CURLMsg *message;
+
+    while ((message = curl_multi_info_read(network->multi, &remaining))
+           != NULL) {
+        if (message->msg != CURLMSG_DONE) {
+            continue;
+        }
+
+        /* Copy message fields before removing the easy handle. */
+        CURL *easy = message->easy_handle;
+        CURLcode code = message->data.result;
+        char *private_data = NULL;
+        if (curl_easy_getinfo(easy, CURLINFO_PRIVATE, &private_data)
+            != CURLE_OK || private_data == NULL) {
+            fail_engine(network, "Missing transfer context");
+            return;
+        }
+        SgTransfer *transfer = (SgTransfer *) private_data;
+
+        long http_status = 0;
+        (void) curl_easy_getinfo(easy, CURLINFO_RESPONSE_CODE, &http_status);
+
+        SgTransferStatus status;
+        const gchar *description = NULL;
+        if (transfer->sink_error) {
+            status = SG_TRANSFER_SINK_ERROR;
+            description = "Response body rejected by sink";
+        } else if (code == CURLE_HTTP_RETURNED_ERROR ||
+                   (code == CURLE_OK &&
+                    (http_status < 200 || http_status >= 300))) {
+            status = SG_TRANSFER_HTTP_ERROR;
+            description = "HTTP response was not successful";
+        } else if (code != CURLE_OK) {
+            status = SG_TRANSFER_NETWORK_ERROR;
+        } else {
+            status = SG_TRANSFER_SUCCESS;
+            description = "Transfer completed";
+        }
+
+        if (!detach_transfer(network, transfer)) {
+            return;
+        }
+        report_transfer(transfer, status, code, description);
+    }
+}
+
+static void
+drive(SgNetwork *network, curl_socket_t socket, int flags)
+{
+    if (network->closing || network->failed || network->busy) {
+        return;
+    }
+
+    /* Owner-thread contract: no nested context iteration in callbacks. */
+    g_return_if_fail(network->owner == g_thread_self());
+
+    network->busy = TRUE;
+    int running = 0;
+    CURLMcode code = curl_multi_socket_action(network->multi, socket,
+                                             flags, &running);
+    if (code != CURLM_OK) {
+        fail_engine(network, curl_multi_strerror(code));
+    } else {
+        collect_completed(network);
+    }
+    network->busy = FALSE;
+}
+
+static gboolean
+can_mutate(SgNetwork *network, GError **error)
+{
+    if (network == NULL || network->owner != g_thread_self()) {
+        g_set_error_literal(error, SG_NETWORK_ERROR,
+                            SG_NETWORK_ERROR_INVALID_ARGUMENT,
+                            "Network must be controlled by its owner thread");
+        return FALSE;
+    }
+    if (network->busy || network->closing) {
+        g_set_error_literal(error, SG_NETWORK_ERROR, SG_NETWORK_ERROR_BUSY,
+                            "Networking cannot be changed during callbacks");
+        return FALSE;
+    }
+    if (network->failed) {
+        g_set_error_literal(error, SG_NETWORK_ERROR, SG_NETWORK_ERROR_ENGINE,
+                            "Network engine has failed; recreate it");
+        return FALSE;
+    }
+    return TRUE;
+}
+
+SgNetwork *
+sg_network_new(GMainContext *context, GError **error)
+{
+    if (!sg_core_is_initialized()) {
+        g_set_error_literal(error, SG_NETWORK_ERROR,
+                            SG_NETWORK_ERROR_INITIALIZATION,
+                            "Initialize SwiftGet core first");
+        return NULL;
+    }
+
+    const curl_version_info_data *version = curl_version_info(CURLVERSION_NOW);
+    if (version != NULL && (version->features & CURL_VERSION_ASYNCHDNS) == 0) {
+        g_message("libcurl has no asynchronous DNS resolver; hostname lookup may block");
+    }
+
+    SgNetwork *network = g_new0(SgNetwork, 1);
+    network->owner = g_thread_ref(g_thread_self());
+    network->context = context != NULL
+        ? g_main_context_ref(context) : g_main_context_ref_thread_default();
+    network->sockets = g_hash_table_new_full(g_direct_hash, g_direct_equal,
+                                             NULL, destroy_source);
+    network->transfers = g_hash_table_new(g_int64_hash, g_int64_equal);
+    network->multi = curl_multi_init();
+    if (network->multi == NULL) {
+        g_set_error_literal(error, SG_NETWORK_ERROR,
+                            SG_NETWORK_ERROR_INITIALIZATION,
+                            "Cannot initialize libcurl Multi");
+        sg_network_free(network);
+        return NULL;
+    }
+
+    CURLMcode code;
+#define SG_MULTI_OPTION(option, value) \
+    do { \
+        code = curl_multi_setopt(network->multi, option, value); \
+        if (code != CURLM_OK) { goto setup_failed; } \
+    } while (0)
+
+    SG_MULTI_OPTION(CURLMOPT_SOCKETFUNCTION, on_curl_socket);
+    SG_MULTI_OPTION(CURLMOPT_SOCKETDATA, network);
+    SG_MULTI_OPTION(CURLMOPT_TIMERFUNCTION, on_curl_timer);
+    SG_MULTI_OPTION(CURLMOPT_TIMERDATA, network);
+    SG_MULTI_OPTION(CURLMOPT_MAX_TOTAL_CONNECTIONS, 16L);
+    SG_MULTI_OPTION(CURLMOPT_MAX_HOST_CONNECTIONS, 6L);
+#undef SG_MULTI_OPTION
+
+    return network;
+
+setup_failed:
+    g_set_error(error, SG_NETWORK_ERROR, SG_NETWORK_ERROR_INITIALIZATION,
+                "Cannot configure libcurl Multi: %s",
+                curl_multi_strerror(code));
+    sg_network_free(network);
+    return NULL;
+}
+
+void
+sg_network_free(SgNetwork *network)
+{
+    if (network == NULL) {
+        return;
+    }
+    g_return_if_fail(network->owner == g_thread_self());
+    g_return_if_fail(!network->busy);
+
+    network->closing = TRUE;
+    clear_timer(network);
+    g_hash_table_remove_all(network->sockets);
+
+    GList *pending = g_hash_table_get_values(network->transfers);
+    if (network->multi != NULL) {
+        for (GList *item = pending; item != NULL; item = item->next) {
+            SgTransfer *transfer = item->data;
+            CURLMcode code = curl_multi_remove_handle(network->multi,
+                                                      transfer->easy);
+            if (code != CURLM_OK) {
+                g_warning("Failed to detach transfer: %s",
+                          curl_multi_strerror(code));
+            }
+        }
+        curl_multi_cleanup(network->multi);
+    }
+
+    g_hash_table_remove_all(network->transfers);
+    for (GList *item = pending; item != NULL; item = item->next) {
+        transfer_free(item->data);
+    }
+    g_list_free(pending);
+    g_hash_table_unref(network->transfers);
+    g_hash_table_unref(network->sockets);
+    g_main_context_unref(network->context);
+    g_thread_unref(network->owner);
+    g_free(network);
+}
+
+static gboolean
+validate_url(const gchar *url, GError **error)
+{
+    if (url == NULL || *url == '\0') {
+        goto invalid;
+    }
+    GUri *uri = g_uri_parse(url, G_URI_FLAGS_NONE, NULL);
+    if (uri == NULL) {
+        goto invalid;
+    }
+    const gchar *scheme = g_uri_get_scheme(uri);
+    const gchar *host = g_uri_get_host(uri);
+    gboolean allowed = scheme != NULL && host != NULL && *host != '\0' &&
+        (g_ascii_strcasecmp(scheme, "http") == 0 ||
+         g_ascii_strcasecmp(scheme, "https") == 0) &&
+        g_uri_get_userinfo(uri) == NULL;
+    g_uri_unref(uri);
+    if (allowed) {
+        return TRUE;
+    }
+
+invalid:
+    g_set_error_literal(error, SG_NETWORK_ERROR,
+                        SG_NETWORK_ERROR_INVALID_ARGUMENT,
+                        "An HTTP(S) URL with a host and no userinfo is required");
+    return FALSE;
+}
+
+SgTransferId
+sg_network_get(SgNetwork *network, const SgNetworkRequest *request,
+               GError **error)
+{
+    if (!can_mutate(network, error)) {
+        return 0;
+    }
+    if (request == NULL || request->on_done == NULL ||
+        request->timeout_ms < 0) {
+        g_set_error_literal(error, SG_NETWORK_ERROR,
+                            SG_NETWORK_ERROR_INVALID_ARGUMENT,
+                            "Request, completion callback and valid timeout required");
+        return 0;
+    }
+    if (!validate_url(request->url, error)) {
+        return 0;
+    }
+    if (network->next_id == G_MAXUINT64) {
+        g_set_error_literal(error, SG_NETWORK_ERROR, SG_NETWORK_ERROR_ENGINE,
+                            "Transfer IDs exhausted");
+        return 0;
+    }
+
+    SgTransfer *transfer = g_new0(SgTransfer, 1);
+    transfer->id = ++network->next_id;
+    transfer->on_data = request->on_data;
+    transfer->on_done = request->on_done;
+    transfer->user_data = request->user_data;
+    transfer->easy = curl_easy_init();
+    if (transfer->easy == NULL) {
+        g_set_error_literal(error, SG_NETWORK_ERROR,
+                            SG_NETWORK_ERROR_INITIALIZATION,
+                            "Cannot initialize HTTP transfer");
+        transfer_free(transfer);
+        return 0;
+    }
+
+    CURLcode code;
+#define SG_EASY_OPTION(option, value) \
+    do { \
+        code = curl_easy_setopt(transfer->easy, option, value); \
+        if (code != CURLE_OK) { goto option_failed; } \
+    } while (0)
+
+    SG_EASY_OPTION(CURLOPT_URL, request->url);
+    SG_EASY_OPTION(CURLOPT_HTTPGET, 1L);
+    SG_EASY_OPTION(CURLOPT_PRIVATE, transfer);
+    SG_EASY_OPTION(CURLOPT_ERRORBUFFER, transfer->error_buffer);
+    SG_EASY_OPTION(CURLOPT_WRITEFUNCTION, on_body);
+    SG_EASY_OPTION(CURLOPT_WRITEDATA, transfer);
+    SG_EASY_OPTION(CURLOPT_NOSIGNAL, 1L);
+    SG_EASY_OPTION(CURLOPT_CONNECTTIMEOUT_MS, 10000L);
+    SG_EASY_OPTION(CURLOPT_TIMEOUT_MS, request->timeout_ms);
+    SG_EASY_OPTION(CURLOPT_FOLLOWLOCATION, 1L);
+    SG_EASY_OPTION(CURLOPT_MAXREDIRS, 5L);
+    SG_EASY_OPTION(CURLOPT_FAILONERROR, 1L);
+    SG_EASY_OPTION(CURLOPT_SSL_VERIFYPEER, 1L);
+    SG_EASY_OPTION(CURLOPT_SSL_VERIFYHOST, 2L);
+    SG_EASY_OPTION(CURLOPT_USERAGENT, "SwiftGet/" SG_VERSION_STRING);
+    SG_EASY_OPTION(CURLOPT_ACCEPT_ENCODING, "identity");
+    SG_EASY_OPTION(CURLOPT_HTTP_CONTENT_DECODING, 0L);
+
+#if LIBCURL_VERSION_NUM >= 0x075500
+    SG_EASY_OPTION(CURLOPT_PROTOCOLS_STR, "http,https");
+    SG_EASY_OPTION(CURLOPT_REDIR_PROTOCOLS_STR, "http,https");
+#else
+    SG_EASY_OPTION(CURLOPT_PROTOCOLS, (long) (CURLPROTO_HTTP | CURLPROTO_HTTPS));
+    SG_EASY_OPTION(CURLOPT_REDIR_PROTOCOLS, (long) (CURLPROTO_HTTP | CURLPROTO_HTTPS));
+#endif
+#undef SG_EASY_OPTION
+
+    CURLMcode multi_code = curl_multi_add_handle(network->multi, transfer->easy);
+    if (multi_code != CURLM_OK) {
+        g_set_error(error, SG_NETWORK_ERROR, SG_NETWORK_ERROR_ENGINE,
+                    "Cannot register transfer: %s",
+                    curl_multi_strerror(multi_code));
+        transfer_free(transfer);
+        return 0;
+    }
+
+    /* add_handle schedules an initial timer; no nested iteration occurs. */
+    g_hash_table_insert(network->transfers, &transfer->id, transfer);
+    return transfer->id;
+
+option_failed:
+    g_set_error(error, SG_NETWORK_ERROR, SG_NETWORK_ERROR_INITIALIZATION,
+                "Cannot configure transfer: %s", curl_easy_strerror(code));
+    transfer_free(transfer);
+    return 0;
+}
+
+gboolean
+sg_network_cancel(SgNetwork *network, SgTransferId id, GError **error)
+{
+    if (!can_mutate(network, error)) {
+        return FALSE;
+    }
+    SgTransfer *transfer = g_hash_table_lookup(network->transfers, &id);
+    if (transfer == NULL) {
+        g_set_error_literal(error, SG_NETWORK_ERROR, SG_NETWORK_ERROR_NOT_FOUND,
+                            "Transfer is not active");
+        return FALSE;
+    }
+
+    network->busy = TRUE;
+    if (!detach_transfer(network, transfer)) {
+        network->busy = FALSE;
+        g_set_error_literal(error, SG_NETWORK_ERROR, SG_NETWORK_ERROR_ENGINE,
+                            "Engine failed while cancelling transfer");
+        return FALSE;
+    }
+
+    report_transfer(transfer, SG_TRANSFER_CANCELLED,
+                    CURLE_ABORTED_BY_CALLBACK, "Transfer cancelled");
+    network->busy = FALSE;
+    return TRUE;
+}
+
+guint
+sg_network_active_count(const SgNetwork *network)
+{
+    g_return_val_if_fail(network != NULL, 0);
+    g_return_val_if_fail(network->owner == g_thread_self(), 0);
+    return g_hash_table_size(network->transfers);
+}

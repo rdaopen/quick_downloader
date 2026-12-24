@@ -1,0 +1,83 @@
+#ifndef SG_NETWORK_H
+#define SG_NETWORK_H
+
+#include <glib.h>
+
+G_BEGIN_DECLS
+
+typedef struct SgNetwork SgNetwork;
+typedef guint64 SgTransferId;
+
+typedef enum {
+    SG_NETWORK_ERROR_INVALID_ARGUMENT,
+    SG_NETWORK_ERROR_INITIALIZATION,
+    SG_NETWORK_ERROR_BUSY,
+    SG_NETWORK_ERROR_NOT_FOUND,
+    SG_NETWORK_ERROR_ENGINE
+} SgNetworkError;
+
+#define SG_NETWORK_ERROR (sg_network_error_quark())
+GQuark sg_network_error_quark(void);
+
+typedef enum {
+    SG_TRANSFER_SUCCESS,
+    SG_TRANSFER_HTTP_ERROR,
+    SG_TRANSFER_NETWORK_ERROR,
+    SG_TRANSFER_SINK_ERROR,
+    SG_TRANSFER_CANCELLED,
+    SG_TRANSFER_ENGINE_ERROR
+} SgTransferStatus;
+
+typedef struct {
+    SgTransferStatus status;
+    glong http_status;     /* 0 if no HTTP response was received */
+    gint transport_code;   /* libcurl CURLcode as an integer */
+    guint64 received_bytes; /* bytes accepted by the body callback */
+    const gchar *message;  /* borrowed; valid only during completion */
+} SgTransferResult;
+
+/* Borrowed chunk; consume/copy all bytes before returning TRUE.
+ * FALSE aborts the transfer. A NULL callback discards the body.
+ * Do not block or call mutating sg_network_* APIs from callbacks. */
+typedef gboolean (*SgNetworkDataFunc)(
+    SgTransferId id, const guint8 *data, gsize length, gpointer user_data);
+
+typedef void (*SgNetworkDoneFunc)(
+    SgTransferId id, const SgTransferResult *result, gpointer user_data);
+
+typedef struct {
+    const gchar *url;
+    glong timeout_ms;      /* 0 = no overall deadline; connect timeout still applies */
+    SgNetworkDataFunc on_data;
+    SgNetworkDoneFunc on_done; /* required */
+    gpointer user_data;
+} SgNetworkRequest;
+
+/*
+ * First call sg_core_init(). Create, control, dispatch and destroy this
+ * object on one owner thread. The supplied context (or current thread-default
+ * context when NULL) must be iterated only by that owner.
+ * No nested main-loop iteration from callbacks.
+ */
+SgNetwork *sg_network_new(GMainContext *context, GError **error);
+
+/* Stops outstanding transfers without invoking their callbacks.
+ * The caller owns callback user_data and must release it after teardown. */
+void sg_network_free(SgNetwork *network);
+
+/* Copies URL/options, borrows callback user_data. Returns 0 on failure.
+ * Accepted transfers deliver one completion unless network_free is called. */
+SgTransferId sg_network_get(
+    SgNetwork *network, const SgNetworkRequest *request, GError **error);
+
+/* Cancellation completes synchronously on the owner thread.
+ * Schedule an idle callback if cancellation is requested from a data callback. */
+gboolean sg_network_cancel(
+    SgNetwork *network, SgTransferId id, GError **error);
+
+/* Owner-thread query; safe to call from a completion callback. */
+guint sg_network_active_count(const SgNetwork *network);
+
+G_END_DECLS
+
+#endif

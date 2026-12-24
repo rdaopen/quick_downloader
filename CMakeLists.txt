@@ -66,6 +66,7 @@ add_library(swiftget_core STATIC
     src/core/sg_core.c
     src/core/sg_database.c
     src/core/sg_repository.c
+    src/network/sg_network.c
 )
 
 set_target_properties(swiftget_core PROPERTIES
@@ -137,5 +138,25 @@ if(BUILD_TESTING)
         NAME database_tests
         COMMAND test_database
     )
+
+    # Python to run the local integration fixture.
+    find_package(Python3 3.8 REQUIRED COMPONENTS Interpreter)
+
+    add_executable(test_network
+        tests/test_network.c
+    )
+
+    target_link_libraries(test_network PRIVATE
+        swiftget_core sg_warnings
+    )
+
+    add_test(NAME network_tests
+        COMMAND
+            ${Python3_EXECUTABLE}
+            "${PROJECT_SOURCE_DIR}/tests/fixtures/http_server/run_network_tests.py"
+            $<TARGET_FILE:test_network>
+    )
+
+    set_tests_properties(network_tests PROPERTIES TIMEOUT 100)
 
 endif()
