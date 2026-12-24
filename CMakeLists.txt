@@ -1,32 +1,52 @@
+
 cmake_minimum_required(VERSION 3.24)
 
 project(
     SwiftGet
     VERSION 0.1.0
-    DESCRIPTION "File and media download manager"
+    DESCRIPTION "Cross-platform download manager"
     LANGUAGES C
 )
+
+# ==================================================
+# Compiler configuration
+# ==================================================
 
 set(CMAKE_C_STANDARD 17)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 set(CMAKE_C_EXTENSIONS OFF)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
-# Dependencies
+# ==================================================
+# External dependencies
+# ==================================================
+
 find_package(PkgConfig REQUIRED)
 find_package(SQLite3 REQUIRED)
 
 pkg_check_modules(GLIB REQUIRED IMPORTED_TARGET
-    glib-2.0 gio-2.0
+    glib-2.0
+    gio-2.0
 )
-pkg_check_modules(GTK4 REQUIRED IMPORTED_TARGET gtk4)
-pkg_check_modules(CURL REQUIRED IMPORTED_TARGET libcurl)
 
+pkg_check_modules(GTK4 REQUIRED IMPORTED_TARGET
+    gtk4
+)
+
+pkg_check_modules(CURL REQUIRED IMPORTED_TARGET
+    libcurl
+)
+
+# ==================================================
 # Compiler warnings
+# ==================================================
+
 add_library(sg_warnings INTERFACE)
 
 if(MSVC)
-    target_compile_options(sg_warnings INTERFACE /W4)
+    target_compile_options(sg_warnings INTERFACE
+        /W4
+    )
 else()
     target_compile_options(sg_warnings INTERFACE
         -Wall
@@ -38,9 +58,14 @@ else()
     )
 endif()
 
-# Core library
+# ==================================================
+# SwiftGet core library
+# ==================================================
+
 add_library(swiftget_core STATIC
     src/core/sg_core.c
+    src/core/sg_database.c
+    src/core/sg_repository.c
 )
 
 set_target_properties(swiftget_core PROPERTIES
@@ -52,14 +77,18 @@ target_include_directories(swiftget_core PUBLIC
 )
 
 target_link_libraries(swiftget_core
-    PUBLIC PkgConfig::GLIB
+    PUBLIC
+        PkgConfig::GLIB
     PRIVATE
         PkgConfig::CURL
         SQLite::SQLite3
         sg_warnings
 )
 
-# GTK4 application
+# ==================================================
+# SwiftGet GTK4 application
+# ==================================================
+
 add_executable(swiftget
     src/ui/main.c
     src/ui/sg_application.c
@@ -71,10 +100,15 @@ target_link_libraries(swiftget PRIVATE
     sg_warnings
 )
 
-# Testing
+# ==================================================
+# Automated testing
+# ==================================================
+
 include(CTest)
 
 if(BUILD_TESTING)
+
+    # Core runtime tests
     add_executable(test_core
         tests/test_core.c
     )
@@ -84,5 +118,24 @@ if(BUILD_TESTING)
         sg_warnings
     )
 
-    add_test(NAME core_tests COMMAND test_core)
+    add_test(
+        NAME core_tests
+        COMMAND test_core
+    )
+
+    # Database and repository tests
+    add_executable(test_database
+        tests/test_database.c
+    )
+
+    target_link_libraries(test_database PRIVATE
+        swiftget_core
+        sg_warnings
+    )
+
+    add_test(
+        NAME database_tests
+        COMMAND test_database
+    )
+
 endif()

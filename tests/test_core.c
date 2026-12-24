@@ -1,4 +1,3 @@
-
 #include <glib.h>
 
 #include "swiftget/sg_core.h"
