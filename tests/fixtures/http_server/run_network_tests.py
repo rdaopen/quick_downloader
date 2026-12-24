@@ -3,11 +3,27 @@
 
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import os
+import hashlib
 import subprocess
 import sys
 import threading
 import time
 from urllib.parse import urlsplit
+
+M7_SIZE = 8 * 1024 * 1024 + 37
+M7_ETAG = '"m7-v1"'
+M7_CHANGED_ETAG = '"m7-v2"'
+
+def m7_payload():
+    pages = (M7_SIZE + 65535) // 65536
+    data = b"".join(
+        hashlib.sha256(i.to_bytes(8, "little")).digest() * 2048
+        for i in range(pages)
+    )
+    return data[:M7_SIZE]
+
+M7_BODY = m7_payload()
+M7_CHANGED = bytes(x ^ 0xA5 for x in M7_BODY)
 
 
 class FixtureHandler(BaseHTTPRequestHandler):
@@ -145,10 +161,130 @@ class FixtureHandler(BaseHTTPRequestHandler):
         self.wfile.write(original[65536:])
         self.wfile.flush()
 
+    def segment_fixture(self, name):
+        value = self.headers.get("Range")
+        condition = self.headers.get("If-Range")
+        with self.server.m5_lock:
+            if not hasattr(self.server, "m7_requests"):
+                self.server.m7_requests = {}
+            state = self.server.m7_requests.setdefault(name, {
+                "probes": 0, "ranges": {}, "full": 0,
+                "barrier": threading.Barrier(4)
+            })
+            if value == "bytes=0-0":
+                state["probes"] += 1
+                probe_number = state["probes"]
+                if condition is None and probe_number > 1:
+                    state["ranges"] = {}
+            elif not value:
+                state["full"] += 1
+
+        if not value:
+            if name in ("parallel", "retry", "pause", "crash"):
+                self.send_fixture(409, b"test expected validated segmented requests")
+                return
+            data = M7_CHANGED if name in ("changed", "crash-changed") else M7_BODY
+            etag = M7_CHANGED_ETAG if data is M7_CHANGED else M7_ETAG
+            self.send_fixture(200, data, ETag=etag)
+            return
+
+        if value == "bytes=0-0":
+            if name == "ignore-probe":
+                self.send_fixture(200, M7_BODY, ETag=M7_ETAG)
+            elif name == "crash-changed" and probe_number > 1 and condition is not None:
+                self.send_fixture(200, M7_CHANGED, ETag=M7_CHANGED_ETAG)
+            elif name == "no-etag":
+                self.send_fixture(206, M7_BODY[:1], Content_Range=f"bytes 0-0/{M7_SIZE}")
+            else:
+                self.send_fixture(206, M7_BODY[:1],
+                                  Content_Range=f"bytes 0-0/{M7_SIZE}", ETag=M7_ETAG)
+            return
+
+        try:
+            begin, end = map(int, value[6:].split("-"))
+            if not value.startswith("bytes=") or not 0 <= begin <= end < M7_SIZE:
+                raise ValueError()
+        except (ValueError, AttributeError):
+            self.send_fixture(416, b"bad range")
+            return
+        if condition != M7_ETAG:
+            self.send_fixture(412, b"missing If-Range")
+            return
+
+        with self.server.m5_lock:
+            attempt = state["ranges"].get(begin, 0) + 1
+            state["ranges"][begin] = attempt
+
+        if name == "parallel":
+            try:
+                state["barrier"].wait(timeout=4)
+            except threading.BrokenBarrierError:
+                self.send_fixture(503, b"ranges did not overlap")
+                return
+        if name == "changed":
+            self.send_fixture(200, M7_CHANGED, ETag=M7_CHANGED_ETAG)
+            return
+        if name == "ignore-range":
+            self.send_fixture(200, M7_BODY, ETag=M7_ETAG)
+            return
+        if name == "bad-range":
+            # Wrong start at unchanged length: client must reject before writing.
+            wrong = begin + 1
+            self.send_fixture(206, M7_BODY[begin:end + 1], ETag=M7_ETAG,
+                              Content_Range=f"bytes {wrong}-{end}/{M7_SIZE}")
+            return
+
+        data = M7_BODY[begin:end + 1]
+        if name == "retry":
+            # Exactly one segment is interrupted after receiving actual bytes.
+            # Repeating a successful segment is not allowed by this fixture.
+            if begin != 0 and begin == (M7_SIZE + 3) // 4:
+                if attempt == 1:
+                    self.send_response(206)
+                    self.send_header("Content-Length", str(len(data)))
+                    self.send_header("Content-Range", f"bytes {begin}-{end}/{M7_SIZE}")
+                    self.send_header("ETag", M7_ETAG)
+                    self.send_header("Connection", "close")
+                    self.end_headers()
+                    self.close_connection = True
+                    self.wfile.write(data[:65536])
+                    self.wfile.flush()
+                    return
+                if attempt > 2:
+                    self.send_fixture(409, b"retry exceeded")
+                    return
+            elif attempt > 1:
+                self.send_fixture(409, b"successful segment was repeated")
+                return
+
+        if name in ("pause", "crash", "crash-changed", "cancel"):
+            if begin == 0 and attempt > 1:
+                self.send_fixture(409, b"durable segment repeated")
+                return
+            if begin != 0 and attempt == 1:
+                self.send_response(206)
+                self.send_header("Content-Length", str(len(data)))
+                self.send_header("Content-Range", f"bytes {begin}-{end}/{M7_SIZE}")
+                self.send_header("ETag", M7_ETAG)
+                self.send_header("Connection", "close")
+                self.end_headers()
+                self.close_connection = True
+                self.wfile.write(data[:32768])
+                self.wfile.flush()
+                time.sleep(6)
+                self.wfile.write(data[32768:])
+                self.wfile.flush()
+                return
+
+        self.send_fixture(206, data, ETag=M7_ETAG,
+                          Content_Range=f"bytes {begin}-{end}/{M7_SIZE}")
+
     def do_GET(self):
         path = urlsplit(self.path).path
         try:
-            if path.startswith("/m6/crash-"):
+            if path.startswith("/m7/"):
+                self.segment_fixture(path[4:])
+            elif path.startswith("/m6/crash-"):
                 self.crash_fixture(path[len("/m6/crash-"):])
             elif path.startswith("/m5/range-"):
                 self.range_fixture(path[len("/m5/range-"):])

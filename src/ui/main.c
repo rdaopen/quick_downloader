@@ -33,7 +33,7 @@ main(int argc, char *argv[])
         return EXIT_FAILURE;
     }
 
-    SgManagerOptions options = { .max_active = 3, .max_retries = 2 };
+    SgManagerOptions options = { .max_active = 3, .max_retries = 2, .max_segments = 4 };
 #ifdef G_OS_UNIX
     gchar *database_path = g_build_filename(g_get_user_data_dir(), "swiftget", "swiftget.db", NULL);
     options.recovery_path = database_path;

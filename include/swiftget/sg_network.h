@@ -83,7 +83,9 @@ typedef struct {
     SgNetworkHeadersFunc on_headers; /* optional */
     SgNetworkChunkFunc on_chunk;     /* optional; mutually exclusive with on_data */
     gint64 range_start; /* 0 for full GET; positive for open-ended range */
-    const gchar *if_range; /* required strong ETag for range requests */
+    const gchar *if_range; /* strong ETag for range requests except a 0-0 probe */
+    gboolean bounded_range; /* TRUE: inclusive range_start..range_end */
+    gint64 range_end;       /* ignored for legacy full/open-ended requests */
 } SgNetworkRequest;
 
 /*

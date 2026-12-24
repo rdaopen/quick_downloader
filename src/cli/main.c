@@ -23,8 +23,12 @@ event(const SgManagerItem *item, gpointer data)
 {
     (void) data;
     if (item->status == SG_DOWNLOAD_COMPLETED) {
-        g_print("Saved: %s (%" G_GUINT64_FORMAT " bytes)\n",
-                item->destination, item->downloaded_bytes);
+        if (item->segments_total > 0)
+            g_print("Saved: %s (%" G_GUINT64_FORMAT " bytes; %u segments; %u segment retries)\n",
+                    item->destination, item->downloaded_bytes, item->segments_total, item->segment_retries);
+        else
+            g_print("Saved: %s (%" G_GUINT64_FORMAT " bytes; single stream)\n",
+                    item->destination, item->downloaded_bytes);
     } else if (item->status == SG_DOWNLOAD_FAILED ||
                item->status == SG_DOWNLOAD_CANCELLED) {
         g_printerr("%s: %s\n", item->destination, item->message);
@@ -82,12 +86,16 @@ main(int argc, char *argv[])
 {
     gint jobs = 3;
     gint retries = 2;
+    gint segments = 4;
+    gint min_mib = 8;
     gchar *database_path = NULL;
     gboolean recover_only = FALSE;
     gboolean resume_paused = FALSE;
     GOptionEntry options[] = {
         { "jobs", 'j', 0, G_OPTION_ARG_INT, &jobs, "Concurrent downloads (1-16)", "N" },
         { "retries", 0, 0, G_OPTION_ARG_INT, &retries, "Additional retry attempts (0-10)", "N" },
+        { "segments", 's', 0, G_OPTION_ARG_INT, &segments, "Ranges per eligible download (1-8)", "N" },
+        { "segment-min-mib", 0, 0, G_OPTION_ARG_INT, &min_mib, "Minimum file size for segmentation (2-1024 MiB)", "MIB" },
         { "database", 0, 0, G_OPTION_ARG_FILENAME, &database_path, "SQLite database path", "FILE" },
         { "recover", 0, 0, G_OPTION_ARG_NONE, &recover_only, "Recover pending downloads without adding URLs", NULL },
         { "resume-paused", 0, 0, G_OPTION_ARG_NONE, &resume_paused, "Also resume explicitly paused downloads", NULL },
@@ -99,7 +107,7 @@ main(int argc, char *argv[])
     if (!g_option_context_parse(args, &argc, &argv, &error) ||
         (argc < 3 && !recover_only && !resume_paused) ||
         (argc - 1) % 2 != 0 || jobs < 1 || jobs > 16 ||
-        retries < 0 || retries > 10) {
+        retries < 0 || retries > 10 || segments < 1 || segments > 8 || min_mib < 2 || min_mib > 1024) {
         gchar *help = g_option_context_get_help(args, TRUE, NULL);
         g_printerr("%s\n%s", error != NULL ? error->message : "Invalid arguments", help);
         g_free(help);
@@ -140,7 +148,8 @@ main(int argc, char *argv[])
     Cli cli = { .loop = g_main_loop_new(context, FALSE),
                 .ids = g_array_new(FALSE, FALSE, sizeof(gint64)) };
     SgManagerOptions config = { .max_active = (guint) jobs,
-        .max_retries = (guint) retries, .on_event = event, .user_data = &cli };
+        .max_retries = (guint) retries, .on_event = event, .user_data = &cli,
+        .max_segments = (guint) segments, .segment_min_file_size = (gint64) min_mib * 1024 * 1024 };
 #ifdef G_OS_UNIX
     config.recovery_path = database_path;
 #else

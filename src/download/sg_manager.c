@@ -3,6 +3,7 @@
 #include "swiftget/sg_manager.h"
 #include "swiftget/sg_download_job.h"
 #include "swiftget/sg_recovery.h"
+#include "swiftget/sg_segment_job.h"
 #include <gio/gio.h>
 
 #define MAX_RECORDS 1024U
@@ -16,6 +17,9 @@ typedef struct {
     gchar *message;
     SgDownloadJob *job;
     SgJobResume *resume;
+    SgSegmentJob *seg_job;
+    SgSegmentResume *seg_resume;
+    gboolean force_single;
     gint64 due;
     gint64 last_persist;
     gboolean done;
@@ -60,8 +64,11 @@ entry_free(gpointer data)
 {
     Entry *e = data;
     sg_download_job_free(e->job);
+    sg_segment_job_free(e->seg_job);
     if (e->manager->recovery != NULL) sg_job_resume_release(e->resume);
     else sg_job_resume_free(e->resume);
+    if (e->manager->recovery != NULL) sg_segment_resume_release(e->seg_resume);
+    else sg_segment_resume_free(e->seg_resume);
     g_free(e->url);
     g_free(e->destination);
     g_free(e->message);
@@ -196,6 +203,34 @@ invalid_transition(GError **error)
     return FALSE;
 }
 
+static gboolean
+entry_has_job(const Entry *e)
+{
+    return e->job != NULL || e->seg_job != NULL;
+}
+
+static gboolean
+entry_pause(Entry *e)
+{
+    if (e->seg_job != NULL) return sg_segment_job_pause(e->seg_job);
+    return e->job != NULL && sg_download_job_pause(e->job);
+}
+
+static gboolean
+entry_cancel(Entry *e)
+{
+    if (e->seg_job != NULL) return sg_segment_job_cancel(e->seg_job);
+    return e->job != NULL && sg_download_job_cancel(e->job);
+}
+
+static void
+update_segment_counts(Entry *e)
+{
+    if (e->seg_job != NULL)
+        sg_segment_job_counts(e->seg_job, &e->view.segments_total,
+                              &e->view.segments_completed, &e->view.segment_retries);
+}
+
 static void
 on_progress(const SgJobProgress *progress, gpointer data)
 {
@@ -203,6 +238,7 @@ on_progress(const SgJobProgress *progress, gpointer data)
     e->view.downloaded_bytes = progress->written_bytes;
     e->view.total_bytes = progress->total_bytes;
     e->view.speed_bytes_sec = progress->speed_bytes_sec;
+    update_segment_counts(e);
     if (g_get_monotonic_time() - e->last_persist >= PERSIST_INTERVAL)
         (void) persist(e);
     notify(e);
@@ -215,6 +251,7 @@ on_done(const SgJobResult *result, gpointer data)
     e->view.downloaded_bytes = result->written_bytes;
     e->view.total_bytes = result->total_bytes;
     e->view.speed_bytes_sec = 0;
+    update_segment_counts(e);
     e->outcome = result->outcome;
     e->retryable = result->retryable;
     e->restart_required = result->restart_required;
@@ -228,8 +265,15 @@ on_done(const SgJobResult *result, gpointer data)
 static void
 reset_progress(Entry *e)
 {
-    e->view.downloaded_bytes = sg_job_resume_bytes(e->resume);
-    e->view.total_bytes = sg_job_resume_total(e->resume);
+    if (e->seg_resume != NULL) {
+        e->view.downloaded_bytes = sg_segment_resume_bytes(e->seg_resume);
+        e->view.total_bytes = sg_segment_resume_total(e->seg_resume);
+    } else {
+        e->view.downloaded_bytes = sg_job_resume_bytes(e->resume);
+        e->view.total_bytes = sg_job_resume_total(e->resume);
+    }
+    sg_segment_resume_counts(e->seg_resume, &e->view.segments_total, &e->view.segments_completed);
+    e->view.segment_retries = 0;
     e->view.speed_bytes_sec = 0;
 }
 
@@ -250,23 +294,29 @@ static void
 finalize_entry(Entry *e)
 {
     SgManager *m = e->manager;
-    g_assert(e->done && e->job != NULL && m->active > 0);
-    if (e->outcome == SG_JOB_PAUSED)
-        e->resume = sg_download_job_take_resume(e->job);
+    g_assert(e->done && entry_has_job(e) && m->active > 0);
+    gboolean segmented = e->seg_job != NULL;
+    if (e->outcome == SG_JOB_PAUSED) {
+        if (segmented) e->seg_resume = sg_segment_job_take_resume(e->seg_job);
+        else e->resume = sg_download_job_take_resume(e->job);
+    }
 
     sg_download_job_free(e->job);
+    sg_segment_job_free(e->seg_job);
     e->job = NULL;
+    e->seg_job = NULL;
     m->active--;
     e->done = FALSE;
 
     switch (e->outcome) {
     case SG_JOB_COMPLETED:
-        set_state(e, SG_DOWNLOAD_COMPLETED, "Download completed");
+        set_state(e, SG_DOWNLOAD_COMPLETED, segmented ? "Segmented download completed" : "Download completed");
         break;
     case SG_JOB_PAUSED:
         if (!e->cancel_requested) {
             reset_progress(e);
             set_state(e, SG_DOWNLOAD_PAUSED,
+                e->seg_resume != NULL ? "Paused with completed segments" :
                 e->resume != NULL ? "Paused with validated prefix" : "Paused; will restart");
             break;
         }
@@ -274,6 +324,8 @@ finalize_entry(Entry *e)
     case SG_JOB_CANCELLED:
         sg_job_resume_free(e->resume);
         e->resume = NULL;
+        sg_segment_resume_free(e->seg_resume);
+        e->seg_resume = NULL;
         reset_progress(e);
         set_state(e, SG_DOWNLOAD_CANCELLED, "Download cancelled");
         break;
@@ -281,9 +333,11 @@ finalize_entry(Entry *e)
     default:
         reset_progress(e);
         if (m->fault == NULL && !e->cancel_requested &&
-            e->restart_required && !e->fresh_fallback_used) {
+            e->restart_required && (segmented || !e->fresh_fallback_used)) {
             e->fresh_fallback_used = TRUE;
-            requeue(e, 0, "Incompatible resume; restarting from zero");
+            e->force_single = TRUE;
+            requeue(e, 0, segmented ? "Range mode unavailable; falling back to single stream"
+                                   : "Incompatible resume; restarting from zero");
         } else if (m->fault == NULL && !e->cancel_requested && e->retryable &&
                    e->view.retries < m->options.max_retries) {
             guint delay = MIN(30U, 1U << MIN(e->view.retries, 5U));
@@ -326,18 +380,36 @@ start_entry(Entry *e)
     SgManager *m = e->manager;
     set_state(e, SG_DOWNLOAD_PREPARING, "Preparing download");
     if (m->fault != NULL) return;
-    SgJobOptions options = {
-        .url = e->url, .destination = e->destination,
-        .timeout_ms = m->options.timeout_ms,
-        .on_progress = on_progress, .on_done = on_done,
-        .user_data = e, .resume = &e->resume,
-        .recovery = m->recovery, .recovery_id = e->view.id
-    };
     GError *error = NULL;
-    e->job = sg_download_job_start(m->network, m->context, &options, &error);
-    if (e->job == NULL) {
+    gboolean use_segments = m->options.max_segments >= 2 && !e->force_single &&
+        e->resume == NULL;
+    if (use_segments) {
+        SgSegmentJobOptions options = {
+            .url = e->url, .destination = e->destination,
+            .timeout_ms = m->options.timeout_ms,
+            .max_parallel = m->options.max_segments,
+            .max_retries = m->options.max_retries,
+            .min_file_size = m->options.segment_min_file_size,
+            .on_progress = on_progress, .on_done = on_done,
+            .user_data = e, .resume = &e->seg_resume,
+            .recovery = m->recovery, .recovery_id = e->view.id
+        };
+        e->seg_job = sg_segment_job_start(m->network, m->context, &options, &error);
+    } else {
+        SgJobOptions options = {
+            .url = e->url, .destination = e->destination,
+            .timeout_ms = m->options.timeout_ms,
+            .on_progress = on_progress, .on_done = on_done,
+            .user_data = e, .resume = &e->resume,
+            .recovery = m->recovery, .recovery_id = e->view.id
+        };
+        e->job = sg_download_job_start(m->network, m->context, &options, &error);
+    }
+    if (!entry_has_job(e)) {
         sg_job_resume_free(e->resume);
         e->resume = NULL;
+        sg_segment_resume_free(e->seg_resume);
+        e->seg_resume = NULL;
         reset_progress(e);
         set_state(e, SG_DOWNLOAD_FAILED, error != NULL ? error->message : "Cannot start job");
         g_clear_error(&error);
@@ -365,10 +437,10 @@ pump_cb(gpointer data)
         /* Never admit further network activity if SQLite has failed. */
         for (guint i = 0; i < m->entries->len; i++) {
             Entry *e = g_ptr_array_index(m->entries, i);
-            if (e->job != NULL && !e->done && !e->fault_stop_requested &&
+            if (entry_has_job(e) && !e->done && !e->fault_stop_requested &&
                 !e->cancel_requested) {
                 e->fault_stop_requested = TRUE;
-                if (sg_download_job_cancel(e->job)) e->cancel_requested = TRUE;
+                if (entry_cancel(e)) e->cancel_requested = TRUE;
             }
         }
         return G_SOURCE_REMOVE;
@@ -494,8 +566,10 @@ restore_entries(SgManager *m, GError **error)
             ok = FALSE;
             break;
         }
-        SgJobResume *resume = sg_job_resume_from_record(r);
-        if (resume == NULL) {
+        SgSegmentResume *seg_resume = m->options.max_segments >= 2 ?
+            sg_segment_resume_from_record(r) : NULL;
+        SgJobResume *resume = seg_resume == NULL ? sg_job_resume_from_record(r) : NULL;
+        if (resume == NULL && seg_resume == NULL) {
             sg_recovery_discard_partial(r);
             if (!sg_recovery_clear_checkpoint(m->recovery, r->id, error)) {
                 g_free(destination);
@@ -508,13 +582,16 @@ restore_entries(SgManager *m, GError **error)
         e->url = g_strdup(r->url);
         e->destination = destination;
         e->resume = resume;
+        e->seg_resume = seg_resume;
+        e->force_single = resume != NULL;
         e->view.id = r->id;
         e->view.url = e->url;
         e->view.destination = e->destination;
         reset_progress(e);
         gboolean paused = r->status == SG_DOWNLOAD_PAUSED || r->status == SG_DOWNLOAD_PAUSING;
         e->view.status = paused ? SG_DOWNLOAD_PAUSED : SG_DOWNLOAD_QUEUED;
-        set_message(e, resume != NULL ? "Recovered durable prefix" : "Recovered; restart from zero");
+        set_message(e, seg_resume != NULL ? "Recovered completed segments" :
+            resume != NULL ? "Recovered durable prefix" : "Recovered; restart from zero");
         g_ptr_array_add(m->entries, e);
         if (!persist(e)) {
             g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_FAILED,
@@ -533,11 +610,12 @@ sg_manager_new(SgDatabase *database, SgNetwork *network,
                GMainContext *context, const SgManagerOptions *options,
                GError **error)
 {
-    SgManagerOptions defaults = { .max_active = 3, .max_retries = 2 };
+    SgManagerOptions defaults = { .max_active = 3, .max_retries = 2, .max_segments = 4 };
     if (options == NULL) options = &defaults;
     if (database == NULL || network == NULL || options->max_active == 0 ||
         options->max_active > 16 || options->max_retries > 10 ||
-        options->timeout_ms < 0) {
+        options->timeout_ms < 0 || options->max_segments > SG_SEGMENTS_MAX ||
+        options->segment_min_file_size < 0) {
         g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT,
                             "Database, network and valid manager limits required");
         return NULL;
@@ -549,6 +627,9 @@ sg_manager_new(SgDatabase *database, SgNetwork *network,
                                  : g_main_context_ref_thread_default();
     m->owner = g_thread_ref(g_thread_self());
     m->options = *options;
+#ifdef G_OS_WIN32
+    m->options.max_segments = 1;
+#endif
     m->options.recovery_path = NULL; /* only used during construction */
     m->entries = g_ptr_array_new_with_free_func(entry_free);
     g_queue_init(&m->queue);
@@ -650,7 +731,7 @@ sg_manager_pause(SgManager *m, gint64 id, GError **error)
         return TRUE;
     }
     if (e->view.status == SG_DOWNLOAD_DOWNLOADING && !e->done &&
-        sg_download_job_pause(e->job)) {
+        entry_pause(e)) {
         set_state(e, SG_DOWNLOAD_PAUSING, "Pausing and draining file writes");
         return TRUE;
     }
@@ -692,13 +773,15 @@ sg_manager_cancel(SgManager *m, gint64 id, GError **error)
         g_queue_remove(&m->queue, e);
         sg_job_resume_free(e->resume);
         e->resume = NULL;
+        sg_segment_resume_free(e->seg_resume);
+        e->seg_resume = NULL;
         reset_progress(e);
         set_state(e, SG_DOWNLOAD_CANCELLED, "Download cancelled");
         schedule_pump(m);
         return TRUE;
     }
-    if (e->job != NULL && !e->done && !e->cancel_requested &&
-        sg_download_job_cancel(e->job)) {
+    if (entry_has_job(e) && !e->done && !e->cancel_requested &&
+        entry_cancel(e)) {
         e->cancel_requested = TRUE;
         if (!record_cancel(e, error)) return FALSE;
         set_message(e, "Cancelling; waiting for cleanup");
@@ -722,6 +805,7 @@ sg_manager_retry(SgManager *m, gint64 id, GError **error)
     if (!track_entry(m, e->view.id, e->url, e->destination, error)) return FALSE;
     e->view.retries = 0;
     e->fresh_fallback_used = FALSE;
+    e->force_single = FALSE;
     requeue(e, 0, "Manual retry queued");
     return TRUE;
 }

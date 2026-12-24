@@ -7,6 +7,7 @@
 #include "swiftget/sg_recovery.h"
 #include "swiftget/sg_repository.h"
 #include "swiftget/sg_network.h"
+#include "swiftget/sg_segment_plan.h"
 #include <gio/gio.h>
 #include <glib/gstdio.h>
 #include <sqlite3.h>
@@ -135,6 +136,12 @@ sg_recovery_open(const gchar *database_path, GError **error)
             "total_bytes INTEGER NOT NULL DEFAULT -1,"
             "phase INTEGER NOT NULL DEFAULT 0 CHECK(phase IN (0,1,2)),"
             "cancel_intent INTEGER NOT NULL DEFAULT 0 CHECK(cancel_intent IN (0,1)))",
+            error) ||
+        !exec_sql(s,
+            "CREATE TABLE IF NOT EXISTS swiftget_segment_sets_v1("
+            "download_id INTEGER PRIMARY KEY REFERENCES swiftget_recovery_v1(download_id) ON DELETE CASCADE,"
+            "segment_count INTEGER NOT NULL CHECK(segment_count BETWEEN 2 AND 8),"
+            "completed_mask INTEGER NOT NULL DEFAULT 0 CHECK(completed_mask>=0 AND completed_mask < (1 << segment_count)))",
             error)) {
         sg_recovery_close(s);
         return NULL;
@@ -261,9 +268,51 @@ update_by_id(SgRecovery *s, const gchar *sql, gint64 id,
 gboolean
 sg_recovery_clear_checkpoint(SgRecovery *s, gint64 id, GError **error)
 {
+    /* Removing the set before clearing its zero-byte ownership record is
+     * crash safe: a parent without a set never qualifies as a sparse resume. */
+    if (!update_by_id(s, "DELETE FROM swiftget_segment_sets_v1 WHERE download_id=?1",
+                      id, FALSE, error)) return FALSE;
     return update_by_id(s, "UPDATE swiftget_recovery_v1 SET partial_path=NULL,"
         "etag=NULL,effective_url=NULL,device=NULL,inode=NULL,durable_bytes=0,"
         "total_bytes=-1,phase=0 WHERE download_id=?1", id, TRUE, error);
+}
+
+gboolean
+sg_recovery_segment_init(SgRecovery *s, gint64 id, guint count, GError **error)
+{
+    if (s == NULL || id <= 0 || count < 2 || count > SG_SEGMENTS_MAX) {
+        g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT,
+                            "Invalid segment set");
+        return FALSE;
+    }
+    g_mutex_lock(&s->lock);
+    sqlite3_stmt *q = NULL;
+    gboolean ok = prepare(s, "INSERT INTO swiftget_segment_sets_v1(download_id,segment_count,completed_mask)"
+        " VALUES(?1,?2,0) ON CONFLICT(download_id) DO UPDATE SET segment_count=excluded.segment_count,"
+        "completed_mask=0", &q, error);
+    if (ok) ok = finish_update(s, q, sqlite3_bind_int64(q, 1, id) == SQLITE_OK &&
+        sqlite3_bind_int(q, 2, (gint) count) == SQLITE_OK, TRUE, error);
+    g_mutex_unlock(&s->lock);
+    return ok;
+}
+
+gboolean
+sg_recovery_segment_complete(SgRecovery *s, gint64 id, guint index, GError **error)
+{
+    if (s == NULL || id <= 0 || index >= SG_SEGMENTS_MAX) {
+        g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT,
+                            "Invalid segment index");
+        return FALSE;
+    }
+    g_mutex_lock(&s->lock);
+    sqlite3_stmt *q = NULL;
+    gboolean ok = prepare(s, "UPDATE swiftget_segment_sets_v1 SET completed_mask=completed_mask | ?2"
+        " WHERE download_id=?1 AND segment_count>?3", &q, error);
+    if (ok) ok = finish_update(s, q, sqlite3_bind_int64(q, 1, id) == SQLITE_OK &&
+        sqlite3_bind_int(q, 2, (gint) (1U << index)) == SQLITE_OK &&
+        sqlite3_bind_int(q, 3, (gint) index) == SQLITE_OK, TRUE, error);
+    g_mutex_unlock(&s->lock);
+    return ok;
 }
 
 gboolean
@@ -309,8 +358,9 @@ sg_recovery_load(SgRecovery *s, GError **error)
     gchar *sql = g_strdup_printf(
         "SELECT d.id,d.status,d.url,d.filename,d.\"%s\","
         "r.destination,r.partial_path,r.etag,r.effective_url,r.device,r.inode,"
-        "r.durable_bytes,r.total_bytes,r.phase,r.cancel_intent "
+        "r.durable_bytes,r.total_bytes,r.phase,r.cancel_intent,s.segment_count,s.completed_mask "
         "FROM downloads d LEFT JOIN swiftget_recovery_v1 r ON r.download_id=d.id "
+        "LEFT JOIN swiftget_segment_sets_v1 s ON s.download_id=d.id "
         "WHERE d.status IN (?1,?2,?3,?4,?5) OR r.download_id IS NOT NULL "
         "ORDER BY d.id", s->directory_column);
     sqlite3_stmt *q = NULL;
@@ -363,6 +413,8 @@ sg_recovery_load(SgRecovery *s, GError **error)
         r->total = sqlite3_column_type(q, 12) == SQLITE_NULL ? -1 : sqlite3_column_int64(q, 12);
         r->phase = (SgRecoveryPhase) sqlite3_column_int(q, 13);
         r->cancel_intent = sqlite3_column_int(q, 14) != 0;
+        r->segment_count = (guint) sqlite3_column_int(q, 15);
+        r->segment_mask = (guint) sqlite3_column_int(q, 16);
         g_ptr_array_add(records, r);
     }
     if (step != SQLITE_DONE) {
@@ -427,12 +479,30 @@ sg_recovery_valid_prefix(const SgRecoveryRecord *r)
     return FALSE;
 #else
     struct stat info;
-    return r != NULL && r->phase == SG_RECOVERY_PREFIX && r->bytes > 0 &&
+    return r != NULL && r->phase == SG_RECOVERY_PREFIX && r->segment_count == 0 && r->bytes > 0 &&
         r->total > 0 && r->bytes < (guint64) r->total &&
         sg_network_strong_etag(r->etag) && r->effective_url != NULL &&
         *r->effective_url != '\0' && safe_partial_path(r) &&
         identity_matches(r, r->partial_path, &info) &&
         (guint64) info.st_size >= r->bytes && (guint64) info.st_size <= (guint64) r->total;
+#endif
+}
+
+gboolean
+sg_recovery_valid_segments(const SgRecoveryRecord *r)
+{
+#ifdef G_OS_WIN32
+    (void) r;
+    return FALSE;
+#else
+    struct stat info;
+    SgSegmentRange ranges[SG_SEGMENTS_MAX];
+    return r != NULL && r->phase == SG_RECOVERY_PREFIX && r->bytes == 0 &&
+        sg_segment_plan(r->total, r->segment_count, ranges) &&
+        r->segment_mask < (1U << r->segment_count) &&
+        sg_network_strong_etag(r->etag) && r->effective_url != NULL &&
+        *r->effective_url != '\0' && safe_partial_path(r) &&
+        identity_matches(r, r->partial_path, &info) && info.st_size == r->total;
 #endif
 }
 
