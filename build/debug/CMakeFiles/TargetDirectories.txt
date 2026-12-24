@@ -1,0 +1,11 @@
+/home/guest/dev/quick_downloader/build/debug/CMakeFiles/test.dir
+/home/guest/dev/quick_downloader/build/debug/CMakeFiles/edit_cache.dir
+/home/guest/dev/quick_downloader/build/debug/CMakeFiles/rebuild_cache.dir
+/home/guest/dev/quick_downloader/build/debug/src/CMakeFiles/swiftget_core.dir
+/home/guest/dev/quick_downloader/build/debug/src/CMakeFiles/swiftget.dir
+/home/guest/dev/quick_downloader/build/debug/src/CMakeFiles/test.dir
+/home/guest/dev/quick_downloader/build/debug/src/CMakeFiles/edit_cache.dir
+/home/guest/dev/quick_downloader/build/debug/src/CMakeFiles/rebuild_cache.dir
+/home/guest/dev/quick_downloader/build/debug/tests/CMakeFiles/test.dir
+/home/guest/dev/quick_downloader/build/debug/tests/CMakeFiles/edit_cache.dir
+/home/guest/dev/quick_downloader/build/debug/tests/CMakeFiles/rebuild_cache.dir

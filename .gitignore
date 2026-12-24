@@ -52,3 +52,6 @@ Mkfile.old
 
 # debug information files
 *.dwo
+
+# plan file for project implementation
+PLAN.md
