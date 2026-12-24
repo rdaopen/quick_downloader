@@ -13,10 +13,46 @@
 #include <io.h>
 #else
 #include <unistd.h>
+#include <sys/stat.h>
 #endif
 
 #define SG_BUFFER_LIMIT ((gsize) 2 * 1024 * 1024)
 #define SG_CHUNK_LIMIT 128U
+
+struct SgJobResume {
+    gchar *path;
+    gchar *etag;
+    gchar *effective_url;
+    guint64 bytes;
+    gint64 total;
+#ifndef G_OS_WIN32
+    dev_t device;
+    ino_t inode;
+#endif
+};
+
+void
+sg_job_resume_free(SgJobResume *resume)
+{
+    if (resume == NULL) return;
+    if (resume->path != NULL && g_unlink(resume->path) != 0 && errno != ENOENT) {
+        g_warning("Could not remove paused transfer partial: %s", g_strerror(errno));
+    }
+    g_free(resume->path);
+    g_free(resume->etag);
+    g_free(resume->effective_url);
+    g_free(resume);
+}
+
+guint64 sg_job_resume_bytes(const SgJobResume *resume)
+{
+    return resume == NULL ? 0 : resume->bytes;
+}
+
+gint64 sg_job_resume_total(const SgJobResume *resume)
+{
+    return resume == NULL ? -1 : resume->total;
+}
 
 struct SgDownloadJob {
     /* Owner-thread fields */
@@ -34,6 +70,11 @@ struct SgDownloadJob {
     SgJobDoneFunc on_done;
     gpointer user_data;
     gboolean network_started;
+    SgJobResume *input_resume;
+    SgJobResume *output_resume;
+    guint64 offset; /* immutable after start */
+    gchar *etag;
+    gchar *effective_url;
     gboolean closing;
     gboolean notifying;
     gboolean delivered;
@@ -58,6 +99,11 @@ struct SgDownloadJob {
     gboolean ready;
     gboolean network_done;
     gboolean stop;
+    gboolean pause_requested;
+    gboolean cancel_requested;
+    gboolean finalizing;
+    gboolean retryable;
+    gboolean restart_required;
     gboolean writer_done;
     gboolean success;
     gchar *failure;
@@ -223,9 +269,12 @@ writer_main(gpointer data)
     gint fd = -1;
 
     gchar *directory = g_path_get_dirname(job->destination);
-    gchar *partial = g_build_filename(directory, ".swiftget-part-XXXXXX", NULL);
+    gchar *partial = job->input_resume != NULL
+        ? g_steal_pointer(&job->input_resume->path)
+        : g_build_filename(directory, ".swiftget-part-XXXXXX", NULL);
     g_free(directory);
 
+    owns_partial = job->input_resume != NULL;
     /* Preflight improves UX; atomic no-overwrite publication remains decisive. */
     if (g_file_test(job->destination, G_FILE_TEST_EXISTS) ||
         g_file_test(job->destination, G_FILE_TEST_IS_SYMLINK)) {
@@ -237,12 +286,35 @@ writer_main(gpointer data)
 #ifdef G_OS_WIN32
     flags |= O_BINARY;
 #endif
-    fd = g_mkstemp_full(partial, flags, 0600);
-    if (fd == -1) {
-        fail_errno(job, "Cannot create partial file");
+    if (job->input_resume != NULL) {
+#ifdef G_OS_WIN32
+        g_mutex_lock(&job->lock);
+        job->restart_required = TRUE;
+        fail_locked(job, "Range resume not supported on this platform");
+        g_mutex_unlock(&job->lock);
         goto finished;
+#else
+        struct stat info;
+        fd = g_open(partial, flags | O_APPEND | O_NOFOLLOW, 0600);
+        if (fd < 0 || fstat(fd, &info) != 0 || !S_ISREG(info.st_mode) ||
+            info.st_size < 0 || (guint64) info.st_size != job->offset ||
+            info.st_dev != job->input_resume->device ||
+            info.st_ino != job->input_resume->inode) {
+            g_mutex_lock(&job->lock);
+            job->restart_required = TRUE;
+            fail_locked(job, "Paused file is missing or does not match retained prefix");
+            g_mutex_unlock(&job->lock);
+            goto finished;
+        }
+#endif
+    } else {
+        fd = g_mkstemp_full(partial, flags, 0600);
+        if (fd == -1) {
+            fail_errno(job, "Cannot create partial file");
+            goto finished;
+        }
+        owns_partial = TRUE;
     }
-    owns_partial = TRUE;
 
     g_mutex_lock(&job->lock);
     job->ready = TRUE;
@@ -262,14 +334,30 @@ writer_main(gpointer data)
 
         if (g_queue_is_empty(&job->queue) && job->network_done) {
             gboolean correct = job->written == job->expected_received;
+            gboolean pause = job->pause_requested;
+            job->finalizing = TRUE;
             if (!correct) {
                 fail_locked(job, "Written byte count differs from received byte count");
             }
+            gboolean keep = pause && correct && job->etag != NULL &&
+                job->effective_url != NULL && job->written > 0 &&
+                job->total > 0 && job->written < (guint64) job->total;
+#ifdef G_OS_WIN32
+            keep = FALSE;
+#endif
             g_mutex_unlock(&job->lock);
-            if (!correct || !sync_file(fd, job)) {
+            if (!correct || (pause && !keep) || !sync_file(fd, job)) {
                 break;
             }
 
+#ifndef G_OS_WIN32
+            struct stat info;
+            if (keep && (fstat(fd, &info) != 0 || !S_ISREG(info.st_mode) ||
+                info.st_size < 0 || (guint64) info.st_size != job->written)) {
+                fail_job(job, "Cannot verify retained partial file");
+                break;
+            }
+#endif
             GError *close_error = NULL;
             gboolean closed = g_close(fd, &close_error);
             fd = -1;
@@ -282,12 +370,26 @@ writer_main(gpointer data)
 
             g_mutex_lock(&job->lock);
             gboolean stopped = job->stop;
+            if (keep && !stopped) {
+#ifndef G_OS_WIN32
+                SgJobResume *token = g_new0(SgJobResume, 1);
+                token->path = g_strdup(partial);
+                token->etag = g_strdup(job->etag);
+                token->effective_url = g_strdup(job->effective_url);
+                token->bytes = job->written;
+                token->total = job->total;
+                token->device = info.st_dev;
+                token->inode = info.st_ino;
+                job->output_resume = token;
+                owns_partial = FALSE;
+#endif
+            }
             g_mutex_unlock(&job->lock);
-            if (!stopped) {
+            if (!pause && !stopped) {
                 published = publish_file(job, partial);
 #ifdef G_OS_WIN32
                 if (published) {
-                    owns_partial = FALSE; /* move consumed the partial */
+                    owns_partial = FALSE;
                 }
 #endif
             }
@@ -333,7 +435,7 @@ finished:
     }
     job->buffered = 0;
     job->chunks = 0;
-    if (!published && job->failure == NULL) {
+    if (!published && job->failure == NULL && !job->pause_requested && !job->cancel_requested) {
         fail_locked(job, "Download stopped before finalization");
     }
     job->success = published;
@@ -349,12 +451,33 @@ on_headers(SgTransferId id, const SgNetworkResponse *response, gpointer data)
     (void) id;
     SgDownloadJob *job = data;
     g_mutex_lock(&job->lock);
-    gboolean allowed = response->http_status == 200 &&
-        response->identity_encoding && !response->has_content_range;
-    if (!allowed) {
-        fail_locked(job, "Expected a complete HTTP 200 identity-encoded response");
+    gboolean allowed;
+    if (job->offset == 0) {
+        allowed = response->http_status == 200 &&
+            response->identity_encoding && !response->has_content_range;
+        if (allowed) {
+            job->total = response->content_length;
+            g_free(job->etag);
+            g_free(job->effective_url);
+            job->etag = g_strdup(response->etag);
+            job->effective_url = g_strdup(response->effective_url);
+        }
     } else {
-        job->total = response->content_length;
+        gchar *expected = g_strdup_printf("bytes %" G_GUINT64_FORMAT
+            "-%" G_GINT64_FORMAT "/%" G_GINT64_FORMAT, job->offset,
+            job->total - 1, job->total);
+        allowed = response->http_status == 206 && response->identity_encoding &&
+            g_strcmp0(response->content_range, expected) == 0 &&
+            response->content_length == job->total - (gint64) job->offset &&
+            g_strcmp0(response->etag, job->etag) == 0 &&
+            g_strcmp0(response->effective_url, job->effective_url) == 0;
+        g_free(expected);
+        if (!allowed) job->restart_required = TRUE;
+    }
+    if (!allowed) {
+        fail_locked(job, job->offset == 0
+            ? "Expected a complete HTTP 200 identity-encoded response"
+            : "Server did not return the validated remaining range");
     }
     g_mutex_unlock(&job->lock);
     return allowed;
@@ -367,6 +490,10 @@ on_chunk(SgTransferId id, const guint8 *data, gsize length, gpointer user_data)
     SgDownloadJob *job = user_data;
     g_mutex_lock(&job->lock);
 
+    if (job->pause_requested) {
+        g_mutex_unlock(&job->lock);
+        return SG_CHUNK_ABORT;
+    }
     if (job->stop || length > SG_BUFFER_LIMIT) {
         if (!job->stop) {
             fail_locked(job, "Response chunk exceeds writer buffer limit");
@@ -402,26 +529,26 @@ on_network_done(SgTransferId id, const SgTransferResult *result, gpointer data)
 
     g_mutex_lock(&job->lock);
     job->network_done = TRUE;
-    job->expected_received = result->received_bytes;
-    if (result->response.content_length >= 0) {
-        job->total = result->response.content_length;
-    }
-
-    if (result->status != SG_TRANSFER_SUCCESS) {
+    job->expected_received = job->offset + result->received_bytes;
+    if (job->stop || job->cancel_requested || job->pause_requested) {
+        /* A requested pause drains the accepted prefix. Cancellation drops it. */
+    } else if (result->status != SG_TRANSFER_SUCCESS) {
         if (job->failure == NULL) {
-            /* Avoid reflecting URLs or credentials from transport diagnostics. */
+            job->retryable = result->retryable;
+            if (job->offset > 0 && (result->http_status == 412 ||
+                result->http_status == 416 || (result->http_status >= 300 &&
+                result->http_status < 400))) job->restart_required = TRUE;
             gchar *message = g_strdup_printf(
                 "HTTP transfer failed (status=%d, HTTP=%ld, transport=%d)",
                 result->status, result->http_status, result->transport_code);
             fail_locked(job, message);
             g_free(message);
-        } else {
-            job->stop = TRUE;
         }
-    } else if (result->response.http_status != 200 ||
+    } else if ((job->offset == 0 && (result->response.http_status != 200 ||
+               result->response.has_content_range)) ||
+               (job->offset > 0 && result->response.http_status != 206) ||
                !result->response.identity_encoding ||
-               result->response.has_content_range ||
-               (job->total >= 0 && (guint64) job->total != result->received_bytes)) {
+               (job->total >= 0 && (guint64) job->total != job->expected_received)) {
         fail_locked(job, "Final response was incomplete or incompatible");
     }
     g_cond_signal(&job->changed);
@@ -478,9 +605,15 @@ owner_event(gpointer data)
     }
 
     g_mutex_lock(&job->lock);
-    gboolean start = job->ready && !job->network_started && !job->stop &&
+    gboolean interrupt = job->pause_requested || job->stop;
+    if (job->pause_requested && !job->network_started) {
+        job->network_done = TRUE;
+        job->expected_received = job->offset;
+        g_cond_signal(&job->changed);
+    }
+    gboolean start = job->ready && !job->network_started && !interrupt &&
         !job->writer_done;
-    gboolean stop = job->stop;
+    gboolean stop = interrupt;
     gboolean resume = !stop && job->paused_needed > 0 &&
         job->paused_needed <= SG_BUFFER_LIMIT - job->buffered &&
         job->chunks < SG_CHUNK_LIMIT;
@@ -497,7 +630,9 @@ owner_event(gpointer data)
             .on_done = on_network_done,
             .user_data = job,
             .on_headers = on_headers,
-            .on_chunk = on_chunk
+            .on_chunk = on_chunk,
+            .range_start = (gint64) job->offset,
+            .if_range = job->etag
         };
         GError *error = NULL;
         job->transfer_id = sg_network_get(job->network, &request, &error);
@@ -527,11 +662,19 @@ owner_event(gpointer data)
     SgJobResult result = {
         .success = job->success,
         .destination = job->destination,
-        .message = job->success ? "Download completed" : job->failure,
+        .message = job->success ? "Download completed" :
+            job->failure != NULL ? job->failure :
+            job->cancel_requested ? "Download cancelled" : "Download paused",
         .written_bytes = job->written,
         .total_bytes = job->total,
         .peak_buffered_bytes = job->peak_buffered,
-        .backpressure_pauses = job->pause_count
+        .backpressure_pauses = job->pause_count,
+        .outcome = job->success ? SG_JOB_COMPLETED :
+            job->cancel_requested ? SG_JOB_CANCELLED :
+            job->failure != NULL ? SG_JOB_FAILED :
+            job->pause_requested ? SG_JOB_PAUSED : SG_JOB_FAILED,
+        .retryable = job->retryable,
+        .restart_required = job->restart_required
     };
     g_mutex_unlock(&job->lock);
 
@@ -574,6 +717,15 @@ sg_download_job_start(SgNetwork *network, GMainContext *context,
     job->on_done = options->on_done;
     job->user_data = options->user_data;
     job->total = -1;
+    if (options->resume != NULL && *options->resume != NULL) {
+        SgJobResume *token = *options->resume;
+        job->offset = token->bytes;
+        job->written = token->bytes;
+        job->last_written = token->bytes;
+        job->total = token->total;
+        job->etag = g_strdup(token->etag);
+        job->effective_url = g_strdup(token->effective_url);
+    }
     job->last_tick = g_get_monotonic_time();
     g_mutex_init(&job->lock);
     g_cond_init(&job->changed);
@@ -598,11 +750,14 @@ sg_download_job_start(SgNetwork *network, GMainContext *context,
         return NULL;
     }
 
+    if (options->resume != NULL) job->input_resume = *options->resume;
     job->writer = g_thread_try_new("swiftget-writer", writer_main, job, error);
     if (job->writer == NULL) {
+        job->input_resume = NULL;
         sg_download_job_free(job);
         return NULL;
     }
+    if (options->resume != NULL) *options->resume = NULL;
     return job;
 }
 
@@ -647,6 +802,10 @@ sg_download_job_free(SgDownloadJob *job)
         g_source_unref(job->progress_timer);
     }
 
+    sg_job_resume_free(job->input_resume);
+    sg_job_resume_free(job->output_resume);
+    g_free(job->etag);
+    g_free(job->effective_url);
     g_free(job->failure);
     g_free(job->destination);
     g_free(job->url);
@@ -655,4 +814,41 @@ sg_download_job_free(SgDownloadJob *job)
     g_main_context_unref(job->context);
     g_thread_unref(job->owner);
     g_free(job);
+}
+
+static gboolean
+request_interrupt(SgDownloadJob *job, gboolean pause)
+{
+    g_return_val_if_fail(job != NULL && job->owner == g_thread_self() &&
+        !job->notifying && !job->closing && !job->delivered, FALSE);
+    g_mutex_lock(&job->lock);
+    gboolean allowed = !job->finalizing && !job->writer_done &&
+        !job->stop && !job->cancel_requested &&
+        (!pause || (!job->network_done && !job->pause_requested));
+    if (allowed) {
+        job->pause_requested = pause;
+        job->cancel_requested = !pause;
+        if (!pause) job->stop = TRUE;
+        g_cond_signal(&job->changed);
+    }
+    g_mutex_unlock(&job->lock);
+    if (allowed) notify_owner(job);
+    return allowed;
+}
+
+gboolean sg_download_job_pause(SgDownloadJob *job)
+{
+    return request_interrupt(job, TRUE);
+}
+
+gboolean sg_download_job_cancel(SgDownloadJob *job)
+{
+    return request_interrupt(job, FALSE);
+}
+
+SgJobResume *sg_download_job_take_resume(SgDownloadJob *job)
+{
+    g_return_val_if_fail(job != NULL && job->owner == g_thread_self() &&
+        job->delivered && !job->notifying, NULL);
+    return g_steal_pointer(&job->output_resume);
 }

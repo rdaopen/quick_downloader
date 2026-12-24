@@ -1,0 +1,58 @@
+#ifndef SG_MANAGER_H
+#define SG_MANAGER_H
+
+#include <glib.h>
+#include "swiftget/sg_database.h"
+#include "swiftget/sg_repository.h"
+#include "swiftget/sg_network.h"
+
+G_BEGIN_DECLS
+
+typedef struct SgManager SgManager;
+
+typedef struct {
+    gint64 id;                /* SQLite download row ID */
+    gint status;              /* SG_DOWNLOAD_* repository status */
+    const gchar *url;         /* borrowed */
+    const gchar *destination; /* borrowed */
+    gint64 total_bytes;       /* -1 if unknown */
+    guint64 downloaded_bytes;
+    guint64 speed_bytes_sec;
+    guint retries;
+    const gchar *message;     /* borrowed */
+} SgManagerItem;
+
+/* Called on the owner thread; view is borrowed. Querying is allowed, but
+ * mutating/freeing the manager or iterating the context is not. */
+typedef void (*SgManagerEventFunc)(const SgManagerItem *item, gpointer user_data);
+
+typedef struct {
+    guint max_active;         /* 1..16; default 3 when options is NULL */
+    guint max_retries;        /* additional attempts, 0..10; default 2 */
+    glong timeout_ms;         /* 0 = no overall timeout */
+    SgManagerEventFunc on_event;
+    gpointer user_data;
+} SgManagerOptions;
+
+/* Borrow database/network, own context ref and jobs. All calls must be on
+ * the same owner thread as network/context and SQLite repository. */
+SgManager *sg_manager_new(SgDatabase *database, SgNetwork *network,
+                         GMainContext *context, const SgManagerOptions *options,
+                         GError **error);
+void sg_manager_free(SgManager *manager);
+
+gint64 sg_manager_enqueue(SgManager *manager, const gchar *url,
+                          const gchar *destination, GError **error);
+gboolean sg_manager_pause(SgManager *manager, gint64 id, GError **error);
+gboolean sg_manager_resume(SgManager *manager, gint64 id, GError **error);
+gboolean sg_manager_cancel(SgManager *manager, gint64 id, GError **error);
+gboolean sg_manager_retry(SgManager *manager, gint64 id, GError **error);
+
+/* Snapshot strings are borrowed until the next mutation or manager free. */
+gboolean sg_manager_get(SgManager *manager, gint64 id, SgManagerItem *out);
+guint sg_manager_active_count(const SgManager *manager);
+gboolean sg_manager_is_terminal(gint status);
+const gchar *sg_manager_fault(const SgManager *manager);
+
+G_END_DECLS
+#endif

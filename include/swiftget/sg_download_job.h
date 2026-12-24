@@ -7,6 +7,11 @@
 G_BEGIN_DECLS
 
 typedef struct SgDownloadJob SgDownloadJob;
+typedef struct SgJobResume SgJobResume;
+
+typedef enum {
+    SG_JOB_FAILED, SG_JOB_COMPLETED, SG_JOB_PAUSED, SG_JOB_CANCELLED
+} SgJobOutcome;
 
 typedef struct {
     guint64 written_bytes;  /* successful writes, not durable until final sync */
@@ -24,6 +29,9 @@ typedef struct {
     gint64 total_bytes;
     gsize peak_buffered_bytes;
     guint64 backpressure_pauses;
+    SgJobOutcome outcome;
+    gboolean retryable;
+    gboolean restart_required;
 } SgJobResult;
 
 typedef void (*SgJobProgressFunc)(const SgJobProgress *progress, gpointer data);
@@ -36,6 +44,8 @@ typedef struct {
     SgJobProgressFunc on_progress;
     SgJobDoneFunc on_done;
     gpointer user_data;
+    /* Optional pointer to owned resume token. Consumed on successful start. */
+    SgJobResume **resume;
 } SgJobOptions;
 
 /* Owns one writer thread. The network and context must share the same owner
@@ -50,6 +60,18 @@ SgDownloadJob *sg_download_job_start(
  * Must precede sg_network_free(). Call outside all network/job callbacks.
  * An already successfully published file is not removed. */
 void sg_download_job_free(SgDownloadJob *job);
+
+/* Owner thread, outside callbacks. TRUE means the request was accepted;
+ * completion is asynchronous. Once finalization starts, refuse interruption. */
+gboolean sg_download_job_pause(SgDownloadJob *job);
+gboolean sg_download_job_cancel(SgDownloadJob *job);
+
+/* Take the retained prefix after PAUSED completion, outside callbacks.
+ * A NULL token means the next attempt must restart from zero. */
+SgJobResume *sg_download_job_take_resume(SgDownloadJob *job);
+void sg_job_resume_free(SgJobResume *resume);
+guint64 sg_job_resume_bytes(const SgJobResume *resume);
+gint64 sg_job_resume_total(const SgJobResume *resume);
 
 G_END_DECLS
 #endif

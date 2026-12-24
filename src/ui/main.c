@@ -4,6 +4,7 @@
 #include "swiftget/sg_core.h"
 #include "swiftget/sg_database.h"
 #include "swiftget/sg_network.h"
+#include "swiftget/sg_manager.h"
 
 int
 main(int argc, char *argv[])
@@ -32,13 +33,27 @@ main(int argc, char *argv[])
         return EXIT_FAILURE;
     }
 
+    SgManager *manager = sg_manager_new(database, network, g_main_context_default(),
+                                       NULL, &error);
+    if (manager == NULL) {
+        g_printerr("Manager initialization failed: %s\n",
+                   error != NULL ? error->message : "Unknown error");
+        g_clear_error(&error);
+        sg_network_free(network);
+        sg_database_close(database);
+        sg_core_shutdown();
+        return EXIT_FAILURE;
+    }
+
     GtkApplication *app = sg_application_new();
     g_object_set_data(G_OBJECT(app), "swiftget-database", database);
     g_object_set_data(G_OBJECT(app), "swiftget-network", network);
+    g_object_set_data(G_OBJECT(app), "swiftget-manager", manager);
 
     int status = g_application_run(G_APPLICATION(app), argc, argv);
 
     g_object_unref(app);
+    sg_manager_free(manager);
     sg_network_free(network);
     sg_database_close(database);
     sg_core_shutdown();

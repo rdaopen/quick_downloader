@@ -347,13 +347,9 @@ pause_chunk(SgTransferId id, const guint8 *data, gsize length, gpointer user_dat
     g_assert_cmpuint(id, ==, state->id);
     if (!state->initially_paused) {
         state->initially_paused = TRUE;
-        
         GSource *source = g_idle_source_new();
-
         g_source_set_priority(source, G_PRIORITY_DEFAULT);
-
         g_source_set_callback(source, unpause_idle, state, NULL);
-
         g_source_attach(source, state->context);
         g_source_unref(source);
         return SG_CHUNK_PAUSE;
