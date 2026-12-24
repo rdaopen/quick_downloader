@@ -19,6 +19,9 @@ typedef struct {
     guint64 downloaded_bytes;
     guint64 speed_bytes_sec;
     guint retries;
+    guint segments_total;
+    guint segments_completed;
+    guint segment_retries;
     const gchar *message;     /* borrowed */
 } SgManagerItem;
 
@@ -35,6 +38,8 @@ typedef struct {
     /* Exact filename passed to sg_database_open; NULL keeps M5 in-memory mode.
      * POSIX M6 uses a separate serialized connection to this same database. */
     const gchar *recovery_path;
+    guint max_segments; /* 0/1 = single-stream, 2..8 = segments on eligible files */
+    gint64 segment_min_file_size; /* 0 = 8 MiB */
 } SgManagerOptions;
 
 /* Borrow database/network, own context ref and jobs. All calls must be on

@@ -693,7 +693,11 @@ sg_network_get(SgNetwork *network, const SgNetworkRequest *request,
     }
     if (request == NULL || request->on_done == NULL ||
         request->timeout_ms < 0 || request->range_start < 0 ||
-        (request->range_start > 0 && !sg_network_strong_etag(request->if_range)) ||
+        (request->bounded_range && request->range_end < request->range_start) ||
+        ((request->range_start > 0 || request->bounded_range) &&
+         !(request->bounded_range && request->range_start == 0 &&
+           request->range_end == 0 && request->if_range == NULL) &&
+         !sg_network_strong_etag(request->if_range)) ||
         (request->on_data != NULL && request->on_chunk != NULL)) {
         g_set_error_literal(error, SG_NETWORK_ERROR,
                             SG_NETWORK_ERROR_INVALID_ARGUMENT,
@@ -735,21 +739,26 @@ sg_network_get(SgNetwork *network, const SgNetworkRequest *request,
 
     SG_EASY_OPTION(CURLOPT_URL, request->url);
     SG_EASY_OPTION(CURLOPT_HTTPGET, 1L);
-    if (request->range_start > 0) {
-        gchar *range = g_strdup_printf("%" G_GINT64_FORMAT "-", request->range_start);
+    if (request->range_start > 0 || request->bounded_range) {
+        gchar *range = request->bounded_range
+            ? g_strdup_printf("%" G_GINT64_FORMAT "-%" G_GINT64_FORMAT,
+                request->range_start, request->range_end)
+            : g_strdup_printf("%" G_GINT64_FORMAT "-", request->range_start);
         code = curl_easy_setopt(transfer->easy, CURLOPT_RANGE, range);
         g_free(range);
         if (code != CURLE_OK) {
             goto option_failed;
         }
-        gchar *header = g_strconcat("If-Range: ", request->if_range, NULL);
-        transfer->request_headers = curl_slist_append(NULL, header);
-        g_free(header);
-        if (transfer->request_headers == NULL) {
-            code = CURLE_OUT_OF_MEMORY;
-            goto option_failed;
+        if (request->if_range != NULL) {
+            gchar *header = g_strconcat("If-Range: ", request->if_range, NULL);
+            transfer->request_headers = curl_slist_append(NULL, header);
+            g_free(header);
+            if (transfer->request_headers == NULL) {
+                code = CURLE_OUT_OF_MEMORY;
+                goto option_failed;
+            }
+            SG_EASY_OPTION(CURLOPT_HTTPHEADER, transfer->request_headers);
         }
-        SG_EASY_OPTION(CURLOPT_HTTPHEADER, transfer->request_headers);
     }
     SG_EASY_OPTION(CURLOPT_PRIVATE, transfer);
     SG_EASY_OPTION(CURLOPT_ERRORBUFFER, transfer->error_buffer);
@@ -760,7 +769,7 @@ sg_network_get(SgNetwork *network, const SgNetworkRequest *request,
     SG_EASY_OPTION(CURLOPT_NOSIGNAL, 1L);
     SG_EASY_OPTION(CURLOPT_CONNECTTIMEOUT_MS, 10000L);
     SG_EASY_OPTION(CURLOPT_TIMEOUT_MS, request->timeout_ms);
-    SG_EASY_OPTION(CURLOPT_FOLLOWLOCATION, request->range_start > 0 ? 0L : 1L);
+    SG_EASY_OPTION(CURLOPT_FOLLOWLOCATION, (request->range_start > 0 || request->bounded_range) ? 0L : 1L);
     SG_EASY_OPTION(CURLOPT_MAXREDIRS, 5L);
     SG_EASY_OPTION(CURLOPT_FAILONERROR, 1L);
     SG_EASY_OPTION(CURLOPT_SSL_VERIFYPEER, 1L);

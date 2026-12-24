@@ -29,6 +29,8 @@ typedef struct {
     gint64 total;
     SgRecoveryPhase phase;
     gboolean cancel_intent;
+    guint segment_count;   /* 0 for single-stream checkpoint */
+    guint segment_mask;    /* completed and synced ranges, bit per index */
 } SgRecoveryRecord;
 
 /* Open the SAME existing SQLite file as the M2 database. POSIX lock prevents
@@ -46,6 +48,12 @@ gboolean sg_recovery_checkpoint(SgRecovery *store, gint64 id,
     const gchar *device, const gchar *inode, guint64 bytes, gint64 total,
     SgRecoveryPhase phase, GError **error);
 gboolean sg_recovery_clear_checkpoint(SgRecovery *store, gint64 id, GError **error);
+/* For a newly prepared sparse file, first checkpoint its identity with
+ * bytes=0, known total and strong validator, then initialize this child row.
+ * Only completed and synchronized segments may set a bit. */
+gboolean sg_recovery_segment_init(SgRecovery *store, gint64 id, guint count, GError **error);
+gboolean sg_recovery_segment_complete(SgRecovery *store, gint64 id, guint index, GError **error);
+gboolean sg_recovery_valid_segments(const SgRecoveryRecord *record);
 gboolean sg_recovery_set_cancel_intent(SgRecovery *store, gint64 id, GError **error);
 gboolean sg_recovery_forget(SgRecovery *store, gint64 id, GError **error);
 

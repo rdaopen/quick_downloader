@@ -53,6 +53,8 @@ add_library(swiftget_core STATIC
     src/download/sg_download_job.c
     src/download/sg_manager.c
     src/download/sg_recovery.c
+    src/download/sg_segment_plan.c
+    src/download/sg_segment_job.c
 )
 
 set_target_properties(swiftget_core PROPERTIES OUTPUT_NAME swiftget)
@@ -134,7 +136,24 @@ if(BUILD_TESTING)
         )
         set_tests_properties(recovery_tests PROPERTIES TIMEOUT 100)
 
+        add_executable(test_segmented tests/test_segmented.c)
+        target_link_libraries(test_segmented PRIVATE swiftget_core SQLite::SQLite3 sg_warnings)
+        add_test(NAME segmented_tests
+            COMMAND
+                ${Python3_EXECUTABLE}
+                "${PROJECT_SOURCE_DIR}/tests/fixtures/http_server/run_network_tests.py"
+                $<TARGET_FILE:test_segmented>
+        )
+        set_tests_properties(segmented_tests PROPERTIES TIMEOUT 120)
+
         if(SG_BUILD_CLI)
+            add_test(NAME segmented_crash_tests
+                COMMAND
+                    ${Python3_EXECUTABLE}
+                    "${PROJECT_SOURCE_DIR}/tests/test_segment_crash.py"
+                    $<TARGET_FILE:swiftget-cli>
+            )
+            set_tests_properties(segmented_crash_tests PROPERTIES TIMEOUT 100)
             add_test(NAME recovery_crash_tests
                 COMMAND
                     ${Python3_EXECUTABLE}
