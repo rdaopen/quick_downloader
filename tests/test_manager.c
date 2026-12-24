@@ -5,6 +5,7 @@
 
 #include "swiftget/sg_core.h"
 #include "swiftget/sg_manager.h"
+#include "swiftget/sg_history.h"
 
 typedef struct {
     gchar *dir;
@@ -373,6 +374,59 @@ test_persistence(void)
     teardown(&f);
 }
 
+static void
+test_remove_record(void)
+{
+    Fixture f = setup(1, 0);
+    gint64 id = enqueue(&f, "/ok", "keep.bin");
+    GError *error = NULL;
+    g_assert_false(sg_manager_remove(f.manager, id, &error));
+    g_assert_nonnull(error);
+    g_clear_error(&error);
+    (void) wait_for(&f, id, SG_DOWNLOAD_COMPLETED, FALSE);
+    g_assert_true(sg_manager_remove(f.manager, id, &error));
+    g_assert_no_error(error);
+    SgManagerItem item;
+    g_assert_false(sg_manager_get(f.manager, id, &item));
+    GPtrArray *history = sg_history_page(f.db_path, 0, 10, &error);
+    g_assert_no_error(error);
+    g_assert_nonnull(history);
+    g_assert_cmpuint(history->len, ==, 0);
+    g_ptr_array_unref(history);
+    gchar *path = g_build_filename(f.dir, "keep.bin", NULL);
+    g_assert_true(g_file_test(path, G_FILE_TEST_IS_REGULAR));
+    g_free(path);
+    teardown(&f);
+}
+
+static void
+count_event(const SgManagerItem *item, gpointer data)
+{
+    guint *count = data;
+    g_assert_cmpint(item->id, >, 0);
+    (*count)++;
+}
+
+static void
+test_event_listener(void)
+{
+    Fixture f = setup(1, 0);
+    guint count = 0;
+    sg_manager_set_event_callback(f.manager, count_event, &count);
+    gint64 id = enqueue(&f, "/ok", "listener.bin");
+    g_assert_cmpuint(count, ==, 1);
+    GError *error = NULL;
+    g_assert_true(sg_manager_pause(f.manager, id, &error));
+    g_assert_no_error(error);
+    g_assert_cmpuint(count, ==, 2);
+    sg_manager_set_event_callback(f.manager, NULL, NULL);
+    g_assert_true(sg_manager_resume(f.manager, id, &error));
+    g_assert_no_error(error);
+    (void) wait_for(&f, id, SG_DOWNLOAD_COMPLETED, FALSE);
+    g_assert_cmpuint(count, ==, 2);
+    teardown(&f);
+}
+
 int
 main(int argc, char **argv)
 {
@@ -396,6 +450,8 @@ main(int argc, char **argv)
     g_test_add_func("/manager/manual-retry", test_manual_retry);
     g_test_add_func("/manager/permanent-failure", test_permanent_failure);
     g_test_add_func("/manager/persistence", test_persistence);
+    g_test_add_func("/manager/remove-record", test_remove_record);
+    g_test_add_func("/manager/event-listener", test_event_listener);
     int result = g_test_run();
     sg_core_shutdown();
     return result;
