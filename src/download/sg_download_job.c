@@ -4,17 +4,12 @@
 #endif
 
 #include "swiftget/sg_download_job.h"
+#include "swiftget/sg_platform_file.h"
 #include <gio/gio.h>
 #include <glib/gstdio.h>
 #include <errno.h>
 #include <fcntl.h>
 
-#ifdef G_OS_WIN32
-#include <io.h>
-#else
-#include <unistd.h>
-#include <sys/stat.h>
-#endif
 
 #define SG_BUFFER_LIMIT ((gsize) 2 * 1024 * 1024)
 #define SG_CHUNK_LIMIT 128U
@@ -25,24 +20,17 @@ struct SgJobResume {
     gchar *effective_url;
     guint64 bytes;
     gint64 total;
-#ifndef G_OS_WIN32
-    dev_t device;
-    ino_t inode;
+    guint64 device;
+    guint64 inode;
     gboolean allow_tail;
-#endif
 };
 
 static gboolean
 resume_path_matches(const SgJobResume *resume, const gchar *path)
 {
-#ifdef G_OS_WIN32
-    (void) resume; (void) path;
-    return FALSE;
-#else
-    struct stat info;
-    return resume != NULL && path != NULL && lstat(path, &info) == 0 &&
-        S_ISREG(info.st_mode) && info.st_dev == resume->device && info.st_ino == resume->inode;
-#endif
+    SgFileInfo info;
+    return resume != NULL && path != NULL && sg_file_info(path, &info) &&
+         info.device == resume->device && info.inode == resume->inode;
 }
 
 void
@@ -68,28 +56,23 @@ sg_job_resume_free(SgJobResume *resume)
 SgJobResume *
 sg_job_resume_from_record(const SgRecoveryRecord *r)
 {
-#ifdef G_OS_WIN32
-    (void) r;
-    return NULL;
-#else
     if (!sg_recovery_valid_prefix(r)) return NULL;
-    struct stat info;
-    if (lstat(r->partial_path, &info) != 0 || !S_ISREG(info.st_mode)) return NULL;
+    SgFileInfo info;
+    if (!sg_file_info(r->partial_path, &info)) return NULL;
     SgJobResume *resume = g_new0(SgJobResume, 1);
     resume->path = g_strdup(r->partial_path);
     resume->etag = g_strdup(r->etag);
     resume->effective_url = g_strdup(r->effective_url);
     resume->bytes = r->bytes;
     resume->total = r->total;
-    resume->device = (dev_t) g_ascii_strtoull(r->device, NULL, 10);
-    resume->inode = (ino_t) g_ascii_strtoull(r->inode, NULL, 10);
+    resume->device = g_ascii_strtoull(r->device, NULL, 10);
+    resume->inode = g_ascii_strtoull(r->inode, NULL, 10);
     resume->allow_tail = TRUE;
-    if (resume->device != info.st_dev || resume->inode != info.st_ino) {
+    if (resume->device != info.device || resume->inode != info.inode) {
         sg_job_resume_release(resume);
         return NULL;
     }
     return resume;
-#endif
 }
 
 guint64 sg_job_resume_bytes(const SgJobResume *resume)
@@ -238,11 +221,7 @@ write_all(gint fd, GBytes *bytes, SgDownloadJob *job)
     const guint8 *data = g_bytes_get_data(bytes, &length);
     gsize offset = 0;
     while (offset < length) {
-#ifdef G_OS_WIN32
-        int amount = _write(fd, data + offset, (unsigned int) (length - offset));
-#else
-        ssize_t amount = write(fd, data + offset, length - offset);
-#endif
+        gssize amount = sg_file_write(fd, data + offset, length - offset);
         if (amount < 0 && errno == EINTR) {
             continue;
         }
@@ -268,16 +247,7 @@ write_all(gint fd, GBytes *bytes, SgDownloadJob *job)
 static gboolean
 sync_file(gint fd, SgDownloadJob *job)
 {
-    gint result;
-    do {
-#ifdef G_OS_WIN32
-        result = _commit(fd);
-#else
-        result = fsync(fd);
-#endif
-    } while (result != 0 && errno == EINTR);
-
-    if (result != 0) {
+    if (!sg_file_sync(fd)) {
         fail_errno(job, "Cannot synchronize partial file");
         return FALSE;
     }
@@ -302,14 +272,9 @@ checkpoint_file(SgDownloadJob *job, gint fd, const gchar *path,
                 SgRecoveryPhase phase, gboolean sync_directory)
 {
     if (job->recovery == NULL) return TRUE;
-#ifdef G_OS_WIN32
-    (void) fd; (void) path; (void) phase; (void) sync_directory;
-    recovery_error(job, NULL);
-    return FALSE;
-#else
-    struct stat info;
+    SgFileInfo info;
     if (!sync_file(fd, job)) return FALSE;
-    if (fstat(fd, &info) != 0 || !S_ISREG(info.st_mode) || info.st_size < 0) {
+    if (!sg_file_info_fd(fd, &info)) {
         recovery_error(job, NULL);
         return FALSE;
     }
@@ -326,7 +291,7 @@ checkpoint_file(SgDownloadJob *job, gint fd, const gchar *path,
     gchar *effective = g_strdup(job->effective_url);
     g_mutex_unlock(&job->lock);
 
-    gboolean valid = written == (guint64) info.st_size && written <= G_MAXINT64;
+    gboolean valid = written == (guint64) info.size && written <= G_MAXINT64;
     guint64 durable = written;
     if (phase == SG_RECOVERY_PUBLISH_READY) {
         /* Unknown-length completed transfers are proven by their actual size. */
@@ -338,14 +303,13 @@ checkpoint_file(SgDownloadJob *job, gint fd, const gchar *path,
         g_clear_pointer(&etag, g_free);
         g_clear_pointer(&effective, g_free);
     }
-    gchar *device = g_strdup_printf("%" G_GUINT64_FORMAT, (guint64) info.st_dev);
-    gchar *inode = g_strdup_printf("%" G_GUINT64_FORMAT, (guint64) info.st_ino);
+    gchar *device = g_strdup_printf("%" G_GUINT64_FORMAT, (guint64) info.device);
+    gchar *inode = g_strdup_printf("%" G_GUINT64_FORMAT, (guint64) info.inode);
     gboolean ok = valid && sg_recovery_checkpoint(job->recovery, job->recovery_id,
         path, etag, effective, device, inode, durable, total, phase, &error);
     g_free(device); g_free(inode); g_free(etag); g_free(effective);
     if (!ok) recovery_error(job, error);
     return ok;
-#endif
 }
 
 static gboolean
@@ -362,29 +326,14 @@ checkpoint_eligible(SgDownloadJob *job)
 static gboolean
 publish_file(SgDownloadJob *job, const gchar *partial)
 {
-#ifdef G_OS_WIN32
-    GFile *from = g_file_new_for_path(partial);
-    GFile *to = g_file_new_for_path(job->destination);
-    GError *error = NULL;
-    gboolean success = g_file_move(from, to, G_FILE_COPY_NO_FALLBACK_FOR_MOVE,
-                                   NULL, NULL, NULL, &error);
-    if (!success) {
-        fail_job(job, error != NULL ? error->message : "Cannot publish file");
-    }
-    g_clear_error(&error);
-    g_object_unref(from);
-    g_object_unref(to);
-    return success;
-#else
-    /* Same-directory hard link publishes the complete file without replacing
+    /* Platform publication publishes the complete file without replacing
      * any existing destination, including one created during the transfer.
-     * Fail closed on filesystems lacking hard links. */
-    if (link(partial, job->destination) != 0) {
+     * Fail closed if the platform cannot publish without replacement. */
+    if (!sg_file_publish(partial, job->destination)) {
         fail_errno(job, "Cannot publish file (destination may already exist)");
         return FALSE;
     }
     return TRUE;
-#endif
 }
 
 static gpointer
@@ -398,10 +347,8 @@ writer_main(gpointer data)
     gboolean proof_saved = FALSE;
     gboolean paused_prefix_saved = FALSE;
     gboolean journal_created = FALSE;
-#ifndef G_OS_WIN32
-    struct stat owned_info;
+    SgFileInfo owned_info;
     gboolean have_identity = FALSE;
-#endif
 
     gchar *directory = g_path_get_dirname(job->destination);
     gchar *partial = job->input_resume != NULL
@@ -411,9 +358,7 @@ writer_main(gpointer data)
 
     owns_partial = job->input_resume != NULL &&
         resume_path_matches(job->input_resume, partial);
-#ifndef G_OS_WIN32
-    if (owns_partial && lstat(partial, &owned_info) == 0) have_identity = TRUE;
-#endif
+    if (owns_partial && sg_file_info(partial, &owned_info)) have_identity = TRUE;
     /* Preflight improves UX; atomic no-overwrite publication remains decisive. */
     if (g_file_test(job->destination, G_FILE_TEST_EXISTS) ||
         g_file_test(job->destination, G_FILE_TEST_IS_SYMLINK)) {
@@ -421,28 +366,16 @@ writer_main(gpointer data)
         goto finished;
     }
 
-    gint flags = O_WRONLY;
-#ifdef G_OS_WIN32
-    flags |= O_BINARY;
-#endif
     if (job->input_resume != NULL) {
-#ifdef G_OS_WIN32
-        g_mutex_lock(&job->lock);
-        job->restart_required = TRUE;
-        fail_locked(job, "Range resume not supported on this platform");
-        g_mutex_unlock(&job->lock);
-        goto finished;
-#else
-        struct stat info;
-        fd = g_open(partial, flags | O_APPEND | O_NOFOLLOW, 0600);
-        if (fd < 0 || fstat(fd, &info) != 0 || !S_ISREG(info.st_mode) ||
-            info.st_size < 0 ||
+        SgFileInfo info;
+        fd = sg_file_open_write(partial);
+        if (fd < 0 || !sg_file_info_fd(fd, &info) ||
             (job->input_resume->allow_tail
-                ? ((guint64) info.st_size < job->offset ||
-                   (guint64) info.st_size > (guint64) job->input_resume->total)
-                : (guint64) info.st_size != job->offset) ||
-            info.st_dev != job->input_resume->device ||
-            info.st_ino != job->input_resume->inode) {
+                ? ((guint64) info.size < job->offset ||
+                   (guint64) info.size > (guint64) job->input_resume->total)
+                : (guint64) info.size != job->offset) ||
+            info.device != job->input_resume->device ||
+            info.inode != job->input_resume->inode) {
             g_mutex_lock(&job->lock);
             job->restart_required = TRUE;
             fail_locked(job, "Paused file is missing or does not match retained prefix");
@@ -454,26 +387,27 @@ writer_main(gpointer data)
         have_identity = TRUE;
         /* Discard writes that reached the filesystem after the last durable
          * SQLite checkpoint. Resume strictly at the journaled offset. */
-        if ((guint64) info.st_size != job->offset &&
-            ftruncate(fd, (off_t) job->offset) != 0) {
+        if ((guint64) info.size != job->offset &&
+            !sg_file_resize(fd, (gint64) job->offset)) {
             fail_errno(job, "Cannot truncate uncheckpointed tail");
             goto finished;
         }
-#endif
+        if (!sg_file_seek(fd, (gint64) job->offset)) {
+            fail_errno(job, "Cannot seek to retained prefix");
+            goto finished;
+        }
     } else {
-        fd = g_mkstemp_full(partial, flags, 0600);
+        fd = sg_file_create_temp(partial);
         if (fd == -1) {
             fail_errno(job, "Cannot create partial file");
             goto finished;
         }
         owns_partial = TRUE;
-#ifndef G_OS_WIN32
-        if (fstat(fd, &owned_info) != 0 || !S_ISREG(owned_info.st_mode)) {
+        if (!sg_file_info_fd(fd, &owned_info)) {
             fail_errno(job, "Cannot identify temporary file");
             goto finished;
         }
         have_identity = TRUE;
-#endif
     }
 
     /* Record the owned filename before starting HTTP. A zero-byte record
@@ -510,9 +444,6 @@ writer_main(gpointer data)
             gboolean keep = pause && correct && job->etag != NULL &&
                 job->effective_url != NULL && job->written > 0 &&
                 job->total > 0 && job->written < (guint64) job->total;
-#ifdef G_OS_WIN32
-            keep = FALSE;
-#endif
             g_mutex_unlock(&job->lock);
             if (!correct || (pause && !keep)) break;
             if (job->recovery != NULL) {
@@ -522,14 +453,11 @@ writer_main(gpointer data)
                 paused_prefix_saved = phase == SG_RECOVERY_PREFIX && keep;
             } else if (!sync_file(fd, job)) break;
 
-#ifndef G_OS_WIN32
-            struct stat info;
-            if (keep && (fstat(fd, &info) != 0 || !S_ISREG(info.st_mode) ||
-                info.st_size < 0 || (guint64) info.st_size != job->written)) {
+            SgFileInfo info;
+            if (keep && (!sg_file_info_fd(fd, &info) || (guint64) info.size != job->written)) {
                 fail_job(job, "Cannot verify retained partial file");
                 break;
             }
-#endif
             GError *close_error = NULL;
             gboolean closed = g_close(fd, &close_error);
             fd = -1;
@@ -543,22 +471,24 @@ writer_main(gpointer data)
             g_mutex_lock(&job->lock);
             gboolean stopped = job->stop;
             if (keep && !stopped) {
-#ifndef G_OS_WIN32
                 SgJobResume *token = g_new0(SgJobResume, 1);
                 token->path = g_strdup(partial);
                 token->etag = g_strdup(job->etag);
                 token->effective_url = g_strdup(job->effective_url);
                 token->bytes = job->written;
                 token->total = job->total;
-                token->device = info.st_dev;
-                token->inode = info.st_ino;
+                token->device = info.device;
+                token->inode = info.inode;
                 job->output_resume = token;
                 owns_partial = FALSE;
-#endif
             }
             g_mutex_unlock(&job->lock);
             if (!pause && !stopped) {
-                published = publish_file(job, partial);
+                SgFileInfo current;
+                if (!have_identity || !sg_file_info(partial, &current) ||
+                    current.device != owned_info.device || current.inode != owned_info.inode) {
+                    fail_job(job, "Partial file identity changed before publication");
+                } else published = publish_file(job, partial);
                 if (published && job->recovery != NULL) {
                     GError *error = NULL;
                     if (!sg_recovery_sync_parent(job->destination, &error)) {
@@ -568,11 +498,6 @@ writer_main(gpointer data)
                         owns_partial = FALSE;
                     }
                 }
-#ifdef G_OS_WIN32
-                if (published) {
-                    owns_partial = FALSE;
-                }
-#endif
             }
             break;
         }
@@ -621,14 +546,10 @@ finished:
     }
     gboolean removed = FALSE;
     if (owns_partial) {
-#ifndef G_OS_WIN32
-        struct stat current;
-        gboolean safe = have_identity && lstat(partial, &current) == 0 &&
-            S_ISREG(current.st_mode) && current.st_dev == owned_info.st_dev &&
-            current.st_ino == owned_info.st_ino;
-#else
-        gboolean safe = TRUE;
-#endif
+        SgFileInfo current;
+        gboolean safe = have_identity && sg_file_info(partial, &current) &&
+             current.device == owned_info.device &&
+            current.inode == owned_info.inode;
         if (safe) {
             removed = g_unlink(partial) == 0 || errno == ENOENT;
             if (!removed) g_warning("Could not remove temporary download: %s", g_strerror(errno));
@@ -916,7 +837,7 @@ sg_download_job_start(SgNetwork *network, GMainContext *context,
                       const SgJobOptions *options, GError **error)
 {
     if (network == NULL || options == NULL || options->url == NULL ||
-        *options->url == '\0' || options->destination == NULL ||
+        *options->url == '\0' || !sg_file_valid_destination(options->destination) ||
         *options->destination == '\0' || options->on_done == NULL ||
         options->timeout_ms < 0 ||
         (options->recovery != NULL && options->recovery_id <= 0)) {

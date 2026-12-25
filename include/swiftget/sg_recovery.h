@@ -33,7 +33,7 @@ typedef struct {
     guint segment_mask;    /* completed and synced ranges, bit per index */
 } SgRecoveryRecord;
 
-/* Open the SAME existing SQLite file as the M2 database. POSIX lock prevents
+/* Open the SAME existing SQLite file as the M2 database. Platform lock prevents
  * concurrent recovery/manager writers through this API. No schema change to
  * existing tables; the recovery table is an additive, versioned extension. */
 SgRecovery *sg_recovery_open(const gchar *database_path, GError **error);

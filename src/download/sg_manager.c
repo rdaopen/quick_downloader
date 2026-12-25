@@ -1,6 +1,7 @@
 #define G_LOG_DOMAIN "SwiftGet-Manager"
 
 #include "swiftget/sg_manager.h"
+#include "swiftget/sg_platform_file.h"
 #include "swiftget/sg_download_job.h"
 #include "swiftget/sg_recovery.h"
 #include "swiftget/sg_segment_job.h"
@@ -185,12 +186,30 @@ find_for_mutation(SgManager *m, gint64 id, GError **error, gboolean allow_fault)
 }
 
 static gboolean
+same_destination(const gchar *a, const gchar *b)
+{
+#ifdef G_OS_WIN32
+    /* Conservative reservation on normally case-insensitive Windows volumes.
+     * Publication remains the authoritative no-overwrite guard. */
+    gchar *x = g_utf8_casefold(a, -1);
+    gchar *y = g_utf8_casefold(b, -1);
+    for (gchar *q = x; *q != '\0'; q++) if (*q == '/') *q = '\\';
+    for (gchar *q = y; *q != '\0'; q++) if (*q == '/') *q = '\\';
+    gboolean equal = g_strcmp0(x, y) == 0;
+    g_free(x); g_free(y);
+    return equal;
+#else
+    return g_strcmp0(a, b) == 0;
+#endif
+}
+
+static gboolean
 destination_reserved(SgManager *m, const gchar *destination, const Entry *skip)
 {
     for (guint i = 0; i < m->entries->len; i++) {
         Entry *e = g_ptr_array_index(m->entries, i);
         if (e != skip && !sg_manager_is_terminal(e->view.status) &&
-            g_strcmp0(e->destination, destination) == 0) return TRUE;
+            same_destination(e->destination, destination)) return TRUE;
     }
     return FALSE;
 }
@@ -531,7 +550,7 @@ restore_entries(SgManager *m, GError **error)
             continue;
         }
         if (r->destination == NULL || r->url == NULL ||
-            !g_path_is_absolute(r->destination) || r->id <= 0) {
+            !g_path_is_absolute(r->destination) || !sg_file_valid_destination(r->destination) || r->id <= 0) {
             /* Do not manufacture a destination or touch unidentifiable files. */
             ok = restore_terminal(m, r, SG_DOWNLOAD_FAILED, -1, 0, error);
             continue;
@@ -627,9 +646,6 @@ sg_manager_new(SgDatabase *database, SgNetwork *network,
                                  : g_main_context_ref_thread_default();
     m->owner = g_thread_ref(g_thread_self());
     m->options = *options;
-#ifdef G_OS_WIN32
-    m->options.max_segments = 1;
-#endif
     m->options.recovery_path = NULL; /* only used during construction */
     m->entries = g_ptr_array_new_with_free_func(entry_free);
     g_queue_init(&m->queue);
@@ -676,9 +692,9 @@ sg_manager_enqueue(SgManager *m, const gchar *url, const gchar *destination,
 {
     if (!can_mutate(m, error, FALSE)) return 0;
     if (m->entries->len >= MAX_RECORDS || url == NULL || destination == NULL ||
-        *destination == '\0') {
+        !sg_file_valid_destination(destination)) {
         g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT,
-                            "Queue limit reached or missing URL/output filename");
+                            "Queue limit reached or invalid URL/output filename");
         return 0;
     }
     GUri *uri = g_uri_parse(url, G_URI_FLAGS_NONE, error);
@@ -695,6 +711,12 @@ sg_manager_enqueue(SgManager *m, const gchar *url, const gchar *destination,
         return 0;
     }
     gchar *path = g_canonicalize_filename(destination, NULL);
+    if (!sg_file_valid_destination(path)) {
+        g_free(path);
+        g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT,
+                            "Invalid destination filename");
+        return 0;
+    }
     if (destination_reserved(m, path, NULL)) {
         g_free(path);
         g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_EXISTS,

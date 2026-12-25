@@ -4,15 +4,13 @@
 
 #include <glib.h>
 #include <glib/gstdio.h>
-#include <fcntl.h>
-#include <unistd.h>
-#include <sys/stat.h>
 #include <string.h>
 #include <sqlite3.h>
 
 #include "swiftget/sg_core.h"
 #include "swiftget/sg_manager.h"
 #include "swiftget/sg_recovery.h"
+#include "swiftget/sg_platform_file.h"
 
 typedef struct {
     gchar *dir;
@@ -244,18 +242,18 @@ seed_proof(Fixture *f, gint64 id, SgRecoveryPhase phase, gboolean cancel)
     g_assert_true(sg_recovery_track(store, id, url, f->output, &error));
     g_assert_no_error(error);
     gchar *partial = g_build_filename(f->dir, ".swiftget-part-XXXXXX", NULL);
-    gint fd = g_mkstemp_full(partial, O_WRONLY, 0600);
+    gint fd = sg_file_create_temp(partial);
     g_assert_cmpint(fd, >=, 0);
-    g_assert_cmpint(write(fd, "done", 4), ==, 4);
-    g_assert_cmpint(fsync(fd), ==, 0);
-    struct stat info;
-    g_assert_cmpint(fstat(fd, &info), ==, 0);
+    g_assert_cmpint(sg_file_write(fd, "done", 4), ==, 4);
+    g_assert_true(sg_file_sync(fd));
+    SgFileInfo info;
+    g_assert_true(sg_file_info_fd(fd, &info));
     g_assert_true(g_close(fd, &error));
     g_assert_no_error(error);
     g_assert_true(sg_recovery_sync_parent(partial, &error));
     g_assert_no_error(error);
-    gchar *device = g_strdup_printf("%" G_GUINT64_FORMAT, (guint64) info.st_dev);
-    gchar *inode = g_strdup_printf("%" G_GUINT64_FORMAT, (guint64) info.st_ino);
+    gchar *device = g_strdup_printf("%" G_GUINT64_FORMAT, (guint64) info.device);
+    gchar *inode = g_strdup_printf("%" G_GUINT64_FORMAT, (guint64) info.inode);
     g_assert_true(sg_recovery_checkpoint(store, id, partial, "\"proof\"", url,
         device, inode, 4, phase == SG_RECOVERY_PUBLISH_READY ? 4 : 100,
         phase, &error));
@@ -279,8 +277,8 @@ publish_case(gboolean already_published, gboolean conflict)
     gchar *partial = seed_proof(&f, id, SG_RECOVERY_PUBLISH_READY, FALSE);
     GError *error = NULL;
     if (already_published) {
-        g_assert_cmpint(link(partial, f.output), ==, 0);
-        g_assert_cmpint(g_unlink(partial), ==, 0);
+        g_assert_true(sg_file_publish(partial, f.output));
+        if (g_file_test(partial, G_FILE_TEST_EXISTS)) g_assert_cmpint(g_unlink(partial), ==, 0);
     }
     if (conflict) {
         g_assert_true(g_file_set_contents(f.output, "user", 4, &error));

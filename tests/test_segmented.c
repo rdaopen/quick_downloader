@@ -4,9 +4,6 @@
 
 #include <glib.h>
 #include <glib/gstdio.h>
-#include <fcntl.h>
-#include <unistd.h>
-#include <sys/stat.h>
 #include <string.h>
 #include <sqlite3.h>
 

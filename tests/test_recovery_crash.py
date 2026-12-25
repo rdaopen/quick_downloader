@@ -6,6 +6,7 @@ A local fixture sends a prefix and stalls. Wait for SQLite's synced checkpoint
 database. No external network requests are used.
 """
 import os
+from contextlib import closing
 from pathlib import Path
 import sqlite3
 import subprocess
@@ -29,7 +30,7 @@ def checkpoint(db, process, require_durable):
             raise AssertionError(f"downloader exited early: {process.communicate()}")
         if db.exists():
             try:
-                with sqlite3.connect(str(db), timeout=0.2) as connection:
+                with closing(sqlite3.connect(str(db), timeout=0.2)) as connection:
                     row = connection.execute(
                         "SELECT download_id,partial_path,durable_bytes,total_bytes,phase "
                         "FROM swiftget_recovery_v1"
@@ -46,10 +47,10 @@ def checkpoint(db, process, require_durable):
 
 
 def run_case(cli, base, name, env):
-    with tempfile.TemporaryDirectory(prefix=f"swiftget-m6-{name}-") as temp:
+    with tempfile.TemporaryDirectory(prefix=f"swiftget-m9-café-{name}-") as temp:
         root = Path(temp)
         db = root / "history.db"
-        output = root / "result.bin"
+        output = root / "résultat-测试.bin"
         p = subprocess.Popen([cli, "--database", str(db), "--retries", "0",
                               f"{base}/m6/crash-{name}", str(output)],
                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env)
@@ -84,15 +85,21 @@ def run_case(cli, base, name, env):
             # A symlink/replacement must never be followed or removed.
             target = root / "unrelated.txt"
             target.write_bytes(b"unrelated user file")
-            partial.symlink_to(target)
+            try:
+                partial.symlink_to(target)
+            except OSError:
+                # Windows may prohibit symlink creation without Developer Mode.
+                # A non-regular replacement directory must also remain untouched.
+                partial.mkdir()
+                (partial / "marker").write_bytes(b"keep")
 
         run = subprocess.run([cli, "--database", str(db), "--retries", "0", "--recover"],
-                             text=True, capture_output=True, timeout=20, env=env)
+                             text=True, encoding="utf-8", errors="replace", capture_output=True, timeout=25, env=env)
         assert run.returncode == 0, f"{name}: {run.stdout}\n{run.stderr}"
         expected = CHANGED if name == "changed" else ORIGINAL
         assert output.read_bytes() == expected, f"{name}: output bytes differ"
 
-        with sqlite3.connect(str(db)) as connection:
+        with closing(sqlite3.connect(str(db))) as connection:
             records = connection.execute(
                 "SELECT id,downloaded_bytes,total_bytes FROM downloads ORDER BY id"
             ).fetchall()
@@ -101,8 +108,13 @@ def run_case(cli, base, name, env):
                 "SELECT count(*) FROM swiftget_recovery_v1"
             ).fetchone() == (0,)
         if name == "replaced":
-            assert partial.is_symlink() and target.read_bytes() == b"unrelated user file"
-            partial.unlink()
+            assert target.read_bytes() == b"unrelated user file"
+            if partial.is_symlink():
+                partial.unlink()
+            else:
+                assert (partial / "marker").read_bytes() == b"keep"
+                (partial / "marker").unlink()
+                partial.rmdir()
         assert not list(root.glob(".swiftget-part-*"))
         print(f"PASS: crash recovery — {name}", flush=True)
 

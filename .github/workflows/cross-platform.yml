@@ -1,0 +1,69 @@
+name: SwiftGet cross-platform build
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  unix:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Ubuntu dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build pkg-config python3 libgtk-4-dev libglib2.0-dev libcurl4-openssl-dev libsqlite3-dev
+      - name: macOS dependencies
+        if: runner.os == 'macOS'
+        run: |
+          brew install gtk4 glib curl sqlite pkgconf ninja cmake
+          echo "PKG_CONFIG_PATH=$(brew --prefix curl)/lib/pkgconfig:$(brew --prefix sqlite)/lib/pkgconfig" >> "$GITHUB_ENV"
+          echo "CMAKE_PREFIX_PATH=$(brew --prefix curl):$(brew --prefix sqlite)" >> "$GITHUB_ENV"
+      - name: Configure
+        run: cmake -S . -B build/ci -G Ninja -DCMAKE_BUILD_TYPE=Debug -DSG_BUILD_GUI=ON -DSG_BUILD_CLI=ON -DBUILD_TESTING=ON
+      - name: Compile
+        run: cmake --build build/ci
+      - name: Headless and loopback integration tests
+        run: ctest --test-dir build/ci --output-on-failure --no-tests=error
+      - name: Exercise portable polling driver on Linux
+        if: runner.os == 'Linux'
+        run: |
+          cmake -S . -B build/ci-poll -G Ninja -DCMAKE_BUILD_TYPE=Debug -DSG_BUILD_GUI=OFF -DSG_POLLING_NETWORK=ON -DBUILD_TESTING=ON
+          cmake --build build/ci-poll
+          ctest --test-dir build/ci-poll --output-on-failure --no-tests=error
+
+  windows:
+    runs-on: windows-2022
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-pkgconf
+            mingw-w64-ucrt-x86_64-gtk4
+            mingw-w64-ucrt-x86_64-glib2
+            mingw-w64-ucrt-x86_64-curl
+            mingw-w64-ucrt-x86_64-sqlite3
+            mingw-w64-ucrt-x86_64-python
+      - name: Configure
+        run: cmake -S . -B build/ci -G Ninja -DCMAKE_BUILD_TYPE=Debug -DSG_BUILD_GUI=ON -DSG_BUILD_CLI=ON -DBUILD_TESTING=ON
+      - name: Compile
+        run: cmake --build build/ci
+      - name: Headless and loopback integration tests
+        run: ctest --test-dir build/ci --output-on-failure --no-tests=error
