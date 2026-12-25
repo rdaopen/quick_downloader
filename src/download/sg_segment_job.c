@@ -3,14 +3,12 @@
 #define _POSIX_C_SOURCE 200809L
 #endif
 #include "swiftget/sg_segment_job.h"
+#include "swiftget/sg_platform_file.h"
 #include <gio/gio.h>
 #include <glib/gstdio.h>
 #include <errno.h>
 #include <fcntl.h>
 
-#ifndef G_OS_WIN32
-#include <unistd.h>
-#include <sys/stat.h>
 
 #define BUFFER_LIMIT ((gsize) 2 * 1024 * 1024)
 #define CHUNK_LIMIT 128U
@@ -143,9 +141,9 @@ static GSourceFuncs source_funcs = {
 static gboolean
 identity_matches(const gchar *path, guint64 device, guint64 inode)
 {
-    struct stat info;
-    return path != NULL && lstat(path, &info) == 0 && S_ISREG(info.st_mode) &&
-        (guint64) info.st_dev == device && (guint64) info.st_ino == inode;
+    SgFileInfo info;
+    return path != NULL && sg_file_info(path, &info) &&
+        (guint64) info.device == device && (guint64) info.inode == inode;
 }
 
 void
@@ -393,9 +391,7 @@ segment_done(SgTransferId id, const SgTransferResult *r, gpointer data)
 static gboolean
 sync_fd(SgSegmentJob *j, gint fd)
 {
-    gint rc;
-    do { rc = fsync(fd); } while (rc != 0 && errno == EINTR);
-    if (rc != 0) {
+    if (!sg_file_sync(fd)) {
         fail_errno(j, "Cannot synchronize segmented partial");
         return FALSE;
     }
@@ -409,8 +405,8 @@ write_chunk(SgSegmentJob *j, gint fd, Chunk *c)
     const guint8 *data = g_bytes_get_data(c->bytes, &length);
     gsize pos = 0;
     while (pos < length) {
-        off_t offset = (off_t) (c->offset + (gint64) pos);
-        ssize_t n = pwrite(fd, data + pos, length - pos, offset);
+        gint64 offset = c->offset + (gint64) pos;
+        gssize n = sg_file_write_at(fd, data + pos, length - pos, offset);
         if (n < 0 && errno == EINTR) continue;
         if (n <= 0) {
             if (n == 0) errno = EIO;
@@ -430,12 +426,12 @@ chunk_free(Chunk *c)
 }
 
 static gboolean
-record_file(SgSegmentJob *j, const gchar *path, const struct stat *info,
+record_file(SgSegmentJob *j, const gchar *path, const SgFileInfo *info,
             SgRecoveryPhase phase)
 {
     if (j->options.recovery == NULL) return TRUE;
-    gchar *dev = g_strdup_printf("%" G_GUINT64_FORMAT, (guint64) info->st_dev);
-    gchar *ino = g_strdup_printf("%" G_GUINT64_FORMAT, (guint64) info->st_ino);
+    gchar *dev = g_strdup_printf("%" G_GUINT64_FORMAT, (guint64) info->device);
+    gchar *ino = g_strdup_printf("%" G_GUINT64_FORMAT, (guint64) info->inode);
     GError *error = NULL;
     gboolean ok = sg_recovery_checkpoint(j->options.recovery, j->options.recovery_id,
         path, j->etag, j->effective_url, dev, ino,
@@ -485,7 +481,7 @@ writer_main(gpointer data)
         g_build_filename(dir, ".swiftget-part-XXXXXX", NULL);
     g_free(dir);
     gint fd = -1;
-    struct stat info = {0};
+    SgFileInfo info = {0};
     gboolean owned = FALSE;
     guint64 device = 0, inode = 0;
     gboolean published = FALSE, proof = FALSE;
@@ -501,33 +497,29 @@ writer_main(gpointer data)
         fail_job(j, FALSE, FALSE, "Destination already exists");
         goto finished;
     }
-    if ((gint64) (off_t) j->total != j->total) {
-        fail_job(j, TRUE, FALSE, "File exceeds supported offset range");
-        goto finished;
-    }
     if (j->input != NULL) {
-        fd = g_open(path, O_WRONLY | O_NOFOLLOW, 0600);
-        if (fd < 0 || fstat(fd, &info) != 0 || !S_ISREG(info.st_mode) ||
-            info.st_size != j->total || (guint64) info.st_dev != device ||
-            (guint64) info.st_ino != inode) {
+        fd = sg_file_open_write(path);
+        if (fd < 0 || !sg_file_info_fd(fd, &info) ||
+            info.size != j->total || (guint64) info.device != device ||
+            (guint64) info.inode != inode) {
             fail_job(j, TRUE, FALSE, "Segment partial missing or inconsistent");
             goto finished;
         }
         owned = TRUE;
     } else {
-        fd = g_mkstemp_full(path, O_WRONLY, 0600);
+        fd = sg_file_create_temp(path);
         if (fd < 0) {
             fail_errno(j, "Cannot create segmented partial");
             goto finished;
         }
-        if (fstat(fd, &info) != 0 || !S_ISREG(info.st_mode)) {
+        if (!sg_file_info_fd(fd, &info)) {
             fail_errno(j, "Cannot identify segmented partial");
             goto finished;
         }
-        device = (guint64) info.st_dev;
-        inode = (guint64) info.st_ino;
+        device = (guint64) info.device;
+        inode = (guint64) info.inode;
         owned = TRUE;
-        if (ftruncate(fd, (off_t) j->total) != 0) {
+        if (!sg_file_resize(fd, j->total)) {
             fail_errno(j, "Cannot allocate segmented file length");
             goto finished;
         }
@@ -600,9 +592,9 @@ writer_main(gpointer data)
             j->finalizing = TRUE;
             g_mutex_unlock(&j->lock);
             if (!sync_fd(j, fd)) break;
-            if (fstat(fd, &info) != 0 || !S_ISREG(info.st_mode) ||
-                info.st_size != j->total || (guint64) info.st_dev != device ||
-                (guint64) info.st_ino != inode) {
+            if (!sg_file_info_fd(fd, &info) ||
+                info.size != j->total || (guint64) info.device != device ||
+                (guint64) info.inode != inode) {
                 fail_job(j, FALSE, FALSE, "Completed segment file identity mismatch");
                 break;
             }
@@ -622,7 +614,7 @@ writer_main(gpointer data)
             gboolean stopped = j->stop;
             g_mutex_unlock(&j->lock);
             if (stopped) break;
-            if (!identity_matches(path, device, inode) || link(path, j->destination) != 0) {
+            if (!identity_matches(path, device, inode) || !sg_file_publish(path, j->destination)) {
                 fail_job(j, FALSE, FALSE, "Cannot publish segmented file without overwriting");
                 break;
             }
@@ -884,7 +876,7 @@ sg_segment_job_start(SgNetwork *network, GMainContext *context,
                      const SgSegmentJobOptions *options, GError **error)
 {
     if (network == NULL || options == NULL || options->url == NULL ||
-        options->destination == NULL || options->on_done == NULL ||
+        !sg_file_valid_destination(options->destination) || options->on_done == NULL ||
         options->max_parallel < 2 || options->max_parallel > SG_SEGMENTS_MAX ||
         options->max_retries > 10 || options->timeout_ms < 0 || options->min_file_size < 0 ||
         (options->recovery != NULL && options->recovery_id <= 0)) {
@@ -1004,27 +996,3 @@ sg_segment_job_free(SgSegmentJob *j)
     g_thread_unref(j->owner);
     g_free(j);
 }
-
-#else /* Windows keeps the previously tested single-stream job in M7. */
-SgSegmentJob *sg_segment_job_start(SgNetwork *n, GMainContext *c,
-    const SgSegmentJobOptions *o, GError **e)
-{
-    (void)n; (void)c; (void)o;
-    g_set_error_literal(e, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED,
-                        "Segmented writer is not enabled on Windows in M7");
-    return NULL;
-}
-void sg_segment_job_free(SgSegmentJob *j) { (void)j; }
-gboolean sg_segment_job_pause(SgSegmentJob *j) { (void)j; return FALSE; }
-gboolean sg_segment_job_cancel(SgSegmentJob *j) { (void)j; return FALSE; }
-void sg_segment_job_counts(SgSegmentJob *j, guint *t, guint *c, guint *r)
-{ (void)j; if(t)*t=0; if(c)*c=0; if(r)*r=0; }
-SgSegmentResume *sg_segment_job_take_resume(SgSegmentJob *j) { (void)j; return NULL; }
-SgSegmentResume *sg_segment_resume_from_record(const SgRecoveryRecord *r) { (void)r; return NULL; }
-guint64 sg_segment_resume_bytes(const SgSegmentResume *r) { (void)r; return 0; }
-gint64 sg_segment_resume_total(const SgSegmentResume *r) { (void)r; return -1; }
-void sg_segment_resume_counts(const SgSegmentResume *r,guint *t,guint *c)
-{ (void)r; if(t)*t=0; if(c)*c=0; }
-void sg_segment_resume_free(SgSegmentResume *r) { (void)r; }
-void sg_segment_resume_release(SgSegmentResume *r) { (void)r; }
-#endif

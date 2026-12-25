@@ -214,32 +214,16 @@ range_test(const gchar *endpoint, gboolean retained, gboolean changed)
 }
 
 static void test_resume(void) {
-#ifdef G_OS_WIN32
-    g_test_skip("Windows uses fresh restart in M5");
-#else
     range_test("/m5/range-valid", TRUE, FALSE);
-#endif
 }
 static void test_changed(void) {
-#ifdef G_OS_WIN32
-    g_test_skip("Windows uses fresh restart in M5");
-#else
     range_test("/m5/range-changed", TRUE, TRUE);
-#endif
 }
 static void test_ignored(void) {
-#ifdef G_OS_WIN32
-    g_test_skip("Windows uses fresh restart in M5");
-#else
     range_test("/m5/range-ignored", TRUE, FALSE);
-#endif
 }
 static void test_bad_range(void) {
-#ifdef G_OS_WIN32
-    g_test_skip("Windows uses fresh restart in M5");
-#else
     range_test("/m5/range-bad", TRUE, FALSE);
-#endif
 }
 static void test_no_etag(void) { range_test("/m5/range-no-etag", FALSE, FALSE); }
 

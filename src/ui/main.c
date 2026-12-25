@@ -35,9 +35,7 @@ main(int argc, char *argv[])
 
     SgManagerOptions options = { .max_active = 3, .max_retries = 2, .max_segments = 4 };
     gchar *database_path = g_build_filename(g_get_user_data_dir(), "swiftget", "swiftget.db", NULL);
-#ifdef G_OS_UNIX
     options.recovery_path = database_path;
-#endif
     SgManager *manager = sg_manager_new(database, network, g_main_context_default(),
                                        &options, &error);
     if (manager == NULL) {

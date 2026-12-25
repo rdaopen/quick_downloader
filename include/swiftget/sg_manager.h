@@ -36,7 +36,7 @@ typedef struct {
     SgManagerEventFunc on_event;
     gpointer user_data;
     /* Exact filename passed to sg_database_open; NULL keeps M5 in-memory mode.
-     * POSIX M6 uses a separate serialized connection to this same database. */
+     * Recovery uses a separate serialized connection to this same database. */
     const gchar *recovery_path;
     guint max_segments; /* 0/1 = single-stream, 2..8 = segments on eligible files */
     gint64 segment_min_file_size; /* 0 = 8 MiB */

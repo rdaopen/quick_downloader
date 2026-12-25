@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Process crash tests for durable, non-contiguous segment checkpoints."""
 import os
+from contextlib import closing
 from pathlib import Path
 import sqlite3
 import subprocess
@@ -20,7 +21,7 @@ def wait_checkpoint(db, process):
         if process.poll() is not None:
             raise AssertionError(f"downloader exited early: {process.communicate()}")
         try:
-            with sqlite3.connect(str(db), timeout=0.2) as connection:
+            with closing(sqlite3.connect(str(db), timeout=0.2)) as connection:
                 row = connection.execute(
                     "SELECT r.download_id,r.partial_path,r.total_bytes,r.durable_bytes,"
                     "s.segment_count,s.completed_mask FROM swiftget_recovery_v1 r "
@@ -38,10 +39,10 @@ def wait_checkpoint(db, process):
 
 
 def run_case(cli, base, name, env):
-    with tempfile.TemporaryDirectory(prefix=f"swiftget-m7-{name}-") as temp:
+    with tempfile.TemporaryDirectory(prefix=f"swiftget-m9-café-{name}-") as temp:
         root = Path(temp)
         db = root / "history.db"
-        output = root / "result.bin"
+        output = root / "résultat-测试.bin"
         p = subprocess.Popen(
             [cli, "--database", str(db), "--segments", "4", "--retries", "0",
              f"{base}/m7/{name}", str(output)],
@@ -69,11 +70,11 @@ def run_case(cli, base, name, env):
         # Different concurrency cap; the persisted four-range geometry must win.
         run = subprocess.run(
             [cli, "--database", str(db), "--segments", "2", "--retries", "0", "--recover"],
-            capture_output=True, text=True, timeout=25, env=env)
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30, env=env)
         assert run.returncode == 0, f"{name}: {run.stdout}\n{run.stderr}"
         expected = M7_CHANGED if name == "crash-changed" else M7_BODY
         assert output.read_bytes() == expected, name
-        with sqlite3.connect(str(db)) as connection:
+        with closing(sqlite3.connect(str(db))) as connection:
             assert connection.execute(
                 "SELECT id, downloaded_bytes, total_bytes FROM downloads ORDER BY id"
             ).fetchall() == [(download_id, len(expected), len(expected))]

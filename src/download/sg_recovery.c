@@ -5,6 +5,7 @@
 #endif
 
 #include "swiftget/sg_recovery.h"
+#include "swiftget/sg_platform_file.h"
 #include "swiftget/sg_repository.h"
 #include "swiftget/sg_network.h"
 #include "swiftget/sg_segment_plan.h"
@@ -16,11 +17,6 @@
 #include <stdlib.h>
 #include <string.h>
 
-#ifndef G_OS_WIN32
-#include <unistd.h>
-#include <sys/stat.h>
-#include <sys/file.h>
-#endif
 
 struct SgRecovery {
     sqlite3 *db;
@@ -84,19 +80,13 @@ detect_destination_column(SgRecovery *s, GError **error)
 SgRecovery *
 sg_recovery_open(const gchar *database_path, GError **error)
 {
-#ifdef G_OS_WIN32
-    (void) database_path;
-    g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED,
-                        "Persistent recovery is currently a POSIX feature");
-    return NULL;
-#else
     if (database_path == NULL || *database_path == '\0' ||
         g_strcmp0(database_path, ":memory:") == 0) {
         g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT,
                             "A persistent history database path is required");
         return NULL;
     }
-    gchar *canonical = realpath(database_path, NULL);
+    gchar *canonical = sg_file_resolve_database(database_path);
     if (canonical == NULL) {
         g_set_error(error, G_IO_ERROR, g_io_error_from_errno(errno),
                     "Cannot resolve existing database: %s", g_strerror(errno));
@@ -106,20 +96,18 @@ sg_recovery_open(const gchar *database_path, GError **error)
     g_mutex_init(&s->lock);
     s->lock_fd = -1;
     gchar *lock_path = g_strconcat(canonical, ".swiftget.lock", NULL);
-    s->lock_fd = g_open(lock_path, O_CREAT | O_RDWR | O_NOFOLLOW, 0600);
+    s->lock_fd = sg_file_lock(lock_path);
     g_free(lock_path);
-    struct stat info;
-    if (s->lock_fd < 0 || fstat(s->lock_fd, &info) != 0 ||
-        !S_ISREG(info.st_mode) || flock(s->lock_fd, LOCK_EX | LOCK_NB) != 0) {
+    if (s->lock_fd < 0) {
         g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_BUSY,
                             "Cannot acquire database recovery lock (another SwiftGet may be running)");
-        free(canonical);
+        g_free(canonical);
         sg_recovery_close(s);
         return NULL;
     }
     gint result = sqlite3_open_v2(canonical, &s->db,
         SQLITE_OPEN_READWRITE | SQLITE_OPEN_FULLMUTEX, NULL);
-    free(canonical);
+    g_free(canonical);
     if (result != SQLITE_OK) {
         database_error(s, error, "Cannot open recovery database");
         sg_recovery_close(s);
@@ -152,7 +140,6 @@ sg_recovery_open(const gchar *database_path, GError **error)
         return NULL;
     }
     return s;
-#endif
 }
 
 void
@@ -160,12 +147,7 @@ sg_recovery_close(SgRecovery *s)
 {
     if (s == NULL) return;
     if (s->db != NULL) sqlite3_close(s->db);
-#ifndef G_OS_WIN32
-    if (s->lock_fd >= 0) {
-        (void) flock(s->lock_fd, LOCK_UN);
-        (void) g_close(s->lock_fd, NULL);
-    }
-#endif
+    sg_file_unlock(s->lock_fd);
     g_free(s->directory_column);
     g_mutex_clear(&s->lock);
     g_free(s);
@@ -428,15 +410,14 @@ end:
     return records;
 }
 
-#ifndef G_OS_WIN32
 static gboolean
-identity_matches(const SgRecoveryRecord *r, const gchar *path, struct stat *info)
+identity_matches(const SgRecoveryRecord *r, const gchar *path, SgFileInfo *info)
 {
     if (path == NULL || r->device == NULL || r->inode == NULL ||
-        lstat(path, info) != 0 || !S_ISREG(info->st_mode) || info->st_size < 0)
+        !sg_file_info(path, info))
         return FALSE;
-    gchar *device = g_strdup_printf("%" G_GUINT64_FORMAT, (guint64) info->st_dev);
-    gchar *inode = g_strdup_printf("%" G_GUINT64_FORMAT, (guint64) info->st_ino);
+    gchar *device = g_strdup_printf("%" G_GUINT64_FORMAT, (guint64) info->device);
+    gchar *inode = g_strdup_printf("%" G_GUINT64_FORMAT, (guint64) info->inode);
     gboolean matches = strcmp(device, r->device) == 0 && strcmp(inode, r->inode) == 0;
     g_free(device); g_free(inode);
     return matches;
@@ -447,6 +428,7 @@ safe_partial_path(const SgRecoveryRecord *r)
 {
     if (r->destination == NULL || r->partial_path == NULL ||
         !g_path_is_absolute(r->destination) || !g_path_is_absolute(r->partial_path) ||
+        !sg_file_valid_destination(r->destination) || !sg_file_valid_destination(r->partial_path) ||
         g_strcmp0(r->destination, r->partial_path) == 0) return FALSE;
     gchar *destdir = g_path_get_dirname(r->destination);
     gchar *partdir = g_path_get_dirname(r->partial_path);
@@ -457,53 +439,37 @@ safe_partial_path(const SgRecoveryRecord *r)
     g_free(destdir); g_free(partdir); g_free(base);
     return result;
 }
-#endif
 
 gboolean
 sg_recovery_owned_partial(const SgRecoveryRecord *r)
 {
-#ifdef G_OS_WIN32
-    (void) r;
-    return FALSE;
-#else
-    struct stat info;
+    SgFileInfo info;
     return r != NULL && safe_partial_path(r) && identity_matches(r, r->partial_path, &info);
-#endif
 }
 
 gboolean
 sg_recovery_valid_prefix(const SgRecoveryRecord *r)
 {
-#ifdef G_OS_WIN32
-    (void) r;
-    return FALSE;
-#else
-    struct stat info;
+    SgFileInfo info;
     return r != NULL && r->phase == SG_RECOVERY_PREFIX && r->segment_count == 0 && r->bytes > 0 &&
         r->total > 0 && r->bytes < (guint64) r->total &&
         sg_network_strong_etag(r->etag) && r->effective_url != NULL &&
         *r->effective_url != '\0' && safe_partial_path(r) &&
         identity_matches(r, r->partial_path, &info) &&
-        (guint64) info.st_size >= r->bytes && (guint64) info.st_size <= (guint64) r->total;
-#endif
+        (guint64) info.size >= r->bytes && (guint64) info.size <= (guint64) r->total;
 }
 
 gboolean
 sg_recovery_valid_segments(const SgRecoveryRecord *r)
 {
-#ifdef G_OS_WIN32
-    (void) r;
-    return FALSE;
-#else
-    struct stat info;
+    SgFileInfo info;
     SgSegmentRange ranges[SG_SEGMENTS_MAX];
     return r != NULL && r->phase == SG_RECOVERY_PREFIX && r->bytes == 0 &&
         sg_segment_plan(r->total, r->segment_count, ranges) &&
         r->segment_mask < (1U << r->segment_count) &&
         sg_network_strong_etag(r->etag) && r->effective_url != NULL &&
         *r->effective_url != '\0' && safe_partial_path(r) &&
-        identity_matches(r, r->partial_path, &info) && info.st_size == r->total;
-#endif
+        identity_matches(r, r->partial_path, &info) && info.size == r->total;
 }
 
 void
@@ -516,55 +482,28 @@ sg_recovery_discard_partial(const SgRecoveryRecord *r)
 gboolean
 sg_recovery_sync_parent(const gchar *path, GError **error)
 {
-#ifdef G_OS_WIN32
-    (void) path; (void) error;
-    return TRUE;
-#else
-    gchar *dir = g_path_get_dirname(path);
-    gint fd = g_open(dir, O_RDONLY | O_DIRECTORY, 0);
-    g_free(dir);
-    if (fd < 0) {
-        g_set_error(error, G_IO_ERROR, g_io_error_from_errno(errno),
-                    "Cannot open download directory: %s", g_strerror(errno));
-        return FALSE;
-    }
-    gint result;
-    do { result = fsync(fd); } while (result != 0 && errno == EINTR);
-    gint saved = errno;
-    (void) g_close(fd, NULL);
-    if (result != 0) {
-        g_set_error(error, G_IO_ERROR, g_io_error_from_errno(saved),
-                    "Cannot synchronize download directory: %s", g_strerror(saved));
-        return FALSE;
-    }
-    return TRUE;
-#endif
+    return sg_file_sync_parent(path, error);
 }
 
 gboolean
 sg_recovery_reconcile_publication(const SgRecoveryRecord *r, GError **error)
 {
-#ifdef G_OS_WIN32
-    (void) r; (void) error;
-    return FALSE;
-#else
     if (r == NULL || r->phase != SG_RECOVERY_PUBLISH_READY || r->total < 0 ||
         r->bytes != (guint64) r->total || !safe_partial_path(r)) return FALSE;
-    struct stat info;
-    if (identity_matches(r, r->destination, &info) && (guint64) info.st_size == r->bytes) {
+    SgFileInfo info;
+    if (identity_matches(r, r->destination, &info) && (guint64) info.size == r->bytes) {
         /* Destination has exactly the inode proven complete before publication. */
         if (!sg_recovery_sync_parent(r->destination, error)) return FALSE;
         sg_recovery_discard_partial(r);
         return sg_recovery_sync_parent(r->destination, error);
     }
-    if (lstat(r->destination, &info) == 0 || errno != ENOENT ||
-        !identity_matches(r, r->partial_path, &info) || (guint64) info.st_size != r->bytes)
+    if (sg_file_info(r->destination, &info) || errno != ENOENT ||
+        !identity_matches(r, r->partial_path, &info) || (guint64) info.size != r->bytes)
         return FALSE;
-    if (link(r->partial_path, r->destination) != 0) return FALSE;
+    if (!sg_file_publish(r->partial_path, r->destination)) return FALSE;
     /* If a directory sync fails, preserve the proof and report an error
      * rather than retire a possibly not-yet-durable publication. */
     if (!sg_recovery_sync_parent(r->destination, error)) return FALSE;
     sg_recovery_discard_partial(r);
     return sg_recovery_sync_parent(r->destination, error);
-#endif
 }

@@ -7,6 +7,10 @@
 #include <curl/curl.h>
 #include <string.h>
 
+#if defined(G_OS_WIN32) || defined(SG_POLLING_NETWORK)
+#define SG_USE_POLLING 1
+#endif
+
 typedef struct {
     SgTransferId id;
     CURL *easy;
@@ -28,10 +32,12 @@ typedef struct {
     gchar error_buffer[CURL_ERROR_SIZE];
 } SgTransfer;
 
+#ifndef SG_USE_POLLING
 typedef struct {
     SgNetwork *network;
     curl_socket_t socket;
 } SgSocketWatch;
+#endif
 
 struct SgNetwork {
     CURLM *multi;
@@ -68,6 +74,7 @@ clear_timer(SgNetwork *network)
     }
 }
 
+#ifndef SG_USE_POLLING
 static gboolean
 on_socket_ready(GIOChannel *channel, GIOCondition condition, gpointer data)
 {
@@ -127,16 +134,7 @@ on_curl_socket(CURL *easy, curl_socket_t socket, int what,
         return -1;
     }
 
-#ifdef G_OS_WIN32
-    /* GLib's Win32 GIOChannel constructor accepts gint. Reject a handle
-     * that cannot be represented instead of silently truncating SOCKET. */
-    if ((guint64) socket > (guint64) G_MAXINT) {
-        return -1;
-    }
-    GIOChannel *channel = g_io_channel_win32_new_socket((gint) socket);
-#else
     GIOChannel *channel = g_io_channel_unix_new(socket);
-#endif
     if (channel == NULL) {
         return -1;
     }
@@ -205,6 +203,41 @@ on_curl_timer(CURLM *multi, long timeout_ms, void *client_data)
     }
     return 0;
 }
+#else
+/* Win32 SOCKET is pointer-sized, while GLib's historic GIOChannel socket
+ * constructor accepts gint. Avoid the narrowing and socket-watch ownership
+ * mismatch entirely. curl_multi_perform is driven by a single active-only
+ * timer; it does not wait for network readiness on the GTK main thread. */
+static gboolean
+poll_tick(gpointer data)
+{
+    SgNetwork *network = data;
+    drive(network, CURL_SOCKET_TIMEOUT, 0);
+    if (network->closing || network->failed ||
+        g_hash_table_size(network->transfers) == 0) {
+        GSource *fired = network->timer;
+        network->timer = NULL;
+        if (fired != NULL) g_source_unref(fired);
+        return G_SOURCE_REMOVE;
+    }
+    return G_SOURCE_CONTINUE;
+}
+
+static int
+on_curl_timer(CURLM *multi, long timeout_ms, void *client_data)
+{
+    (void) multi; (void) timeout_ms;
+    SgNetwork *network = client_data;
+    if (network->timer != NULL || network->closing || network->failed) return 0;
+    network->timer = g_timeout_source_new(10);
+    g_source_set_callback(network->timer, poll_tick, network, NULL);
+    if (g_source_attach(network->timer, network->context) == 0) {
+        clear_timer(network);
+        return -1;
+    }
+    return 0;
+}
+#endif
 
 gboolean
 sg_network_strong_etag(const gchar *value)
@@ -529,8 +562,13 @@ drive(SgNetwork *network, curl_socket_t socket, int flags)
 
     network->busy = TRUE;
     int running = 0;
+#ifdef SG_USE_POLLING
+    (void) socket; (void) flags;
+    CURLMcode code = curl_multi_perform(network->multi, &running);
+#else
     CURLMcode code = curl_multi_socket_action(network->multi, socket,
                                              flags, &running);
+#endif
     if (code != CURLM_OK) {
         fail_engine(network, curl_multi_strerror(code));
     } else {
@@ -599,10 +637,12 @@ sg_network_new(GMainContext *context, GError **error)
         if (code != CURLM_OK) { goto setup_failed; } \
     } while (0)
 
+#ifndef SG_USE_POLLING
     SG_MULTI_OPTION(CURLMOPT_SOCKETFUNCTION, on_curl_socket);
     SG_MULTI_OPTION(CURLMOPT_SOCKETDATA, network);
     SG_MULTI_OPTION(CURLMOPT_TIMERFUNCTION, on_curl_timer);
     SG_MULTI_OPTION(CURLMOPT_TIMERDATA, network);
+#endif
     SG_MULTI_OPTION(CURLMOPT_MAX_TOTAL_CONNECTIONS, 16L);
     SG_MULTI_OPTION(CURLMOPT_MAX_HOST_CONNECTIONS, 6L);
 #undef SG_MULTI_OPTION
@@ -799,7 +839,16 @@ sg_network_get(SgNetwork *network, const SgNetworkRequest *request,
         return 0;
     }
 
-    /* add_handle schedules an initial timer; no nested iteration occurs. */
+    /* Socket mode schedules a timer via curl; polling mode arms its own. */
+#ifdef SG_USE_POLLING
+    if (on_curl_timer(network->multi, 0, network) != 0) {
+        (void) curl_multi_remove_handle(network->multi, transfer->easy);
+        transfer_free(transfer);
+        g_set_error_literal(error, SG_NETWORK_ERROR, SG_NETWORK_ERROR_ENGINE,
+                            "Cannot schedule polling source");
+        return 0;
+    }
+#endif
     g_hash_table_insert(network->transfers, &transfer->id, transfer);
     return transfer->id;
 

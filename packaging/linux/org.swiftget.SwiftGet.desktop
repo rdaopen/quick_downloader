@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=SwiftGet
+Comment=Manage HTTP and HTTPS file downloads
+Exec=swiftget
+Icon=folder-download
+Terminal=false
+Categories=Network;FileTransfer;
+StartupNotify=true

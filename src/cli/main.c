@@ -3,6 +3,9 @@
 #ifdef G_OS_UNIX
 #include <glib-unix.h>
 #include <signal.h>
+#elif defined(G_OS_WIN32)
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
 #endif
 
 #include "swiftget/sg_core.h"
@@ -37,10 +40,45 @@ event(const SgManagerItem *item, gpointer data)
     }
 }
 
+#ifdef G_OS_WIN32
+/* Console handler runs on a foreign OS thread. No manager/GLib calls there. */
+static volatile LONG stop_requested;
+static BOOL WINAPI console_control(DWORD event_type)
+{
+    if (event_type == CTRL_C_EVENT || event_type == CTRL_BREAK_EVENT) {
+        InterlockedExchange(&stop_requested, 1);
+        return TRUE;
+    }
+    return FALSE;
+}
+#endif
+
+#if defined(G_OS_UNIX) || defined(G_OS_WIN32)
+static gboolean
+interrupt(gpointer data)
+{
+    Cli *cli = data;
+    cli->interrupted = TRUE;
+    for (guint i = 0; i < cli->ids->len; i++) {
+        gint64 id = g_array_index(cli->ids, gint64, i);
+        SgManagerItem item;
+        if (sg_manager_get(cli->manager, id, &item) &&
+            !sg_manager_is_terminal(item.status)) {
+            (void) sg_manager_cancel(cli->manager, id, NULL);
+        }
+    }
+    return G_SOURCE_CONTINUE;
+}
+#endif
+
 static gboolean
 check_finished(gpointer data)
 {
     Cli *cli = data;
+#ifdef G_OS_WIN32
+    if (InterlockedExchange(&stop_requested, 0) != 0 && !cli->interrupted)
+        (void) interrupt(cli);
+#endif
     const gchar *fault = sg_manager_fault(cli->manager);
     if (fault != NULL) {
         g_printerr("Database fault: %s\n", fault);
@@ -63,26 +101,10 @@ check_finished(gpointer data)
     return G_SOURCE_CONTINUE;
 }
 
-#ifdef G_OS_UNIX
-static gboolean
-interrupt(gpointer data)
-{
-    Cli *cli = data;
-    cli->interrupted = TRUE;
-    for (guint i = 0; i < cli->ids->len; i++) {
-        gint64 id = g_array_index(cli->ids, gint64, i);
-        SgManagerItem item;
-        if (sg_manager_get(cli->manager, id, &item) &&
-            !sg_manager_is_terminal(item.status)) {
-            (void) sg_manager_cancel(cli->manager, id, NULL);
-        }
-    }
-    return G_SOURCE_CONTINUE;
-}
-#endif
 
-int
-main(int argc, char *argv[])
+
+static int
+run_cli(int argc, char *argv[], gchar ***owned_utf8)
 {
     gint jobs = 3;
     gint retries = 2;
@@ -104,7 +126,20 @@ main(int argc, char *argv[])
     GError *error = NULL;
     GOptionContext *args = g_option_context_new("HTTP_URL OUTPUT_FILE [HTTP_URL OUTPUT_FILE ...]");
     g_option_context_add_main_entries(args, options, NULL);
-    if (!g_option_context_parse(args, &argc, &argv, &error) ||
+    gboolean parsed;
+#ifdef G_OS_WIN32
+    if (owned_utf8 != NULL) {
+        /* Windows CRT argv uses the active code page. Parse GLib's UTF-8
+         * copy with parse_strv, which also frees removed option strings. */
+        parsed = g_option_context_parse_strv(args, owned_utf8, &error);
+        argv = *owned_utf8;
+        argc = argv != NULL ? (gint) g_strv_length(argv) : 0;
+    } else
+#else
+    (void) owned_utf8;
+#endif
+        parsed = g_option_context_parse(args, &argc, &argv, &error);
+    if (!parsed ||
         (argc < 3 && !recover_only && !resume_paused) ||
         (argc - 1) % 2 != 0 || jobs < 1 || jobs > 16 ||
         retries < 0 || retries > 10 || segments < 1 || segments > 8 || min_mib < 2 || min_mib > 1024) {
@@ -150,20 +185,7 @@ main(int argc, char *argv[])
     SgManagerOptions config = { .max_active = (guint) jobs,
         .max_retries = (guint) retries, .on_event = event, .user_data = &cli,
         .max_segments = (guint) segments, .segment_min_file_size = (gint64) min_mib * 1024 * 1024 };
-#ifdef G_OS_UNIX
     config.recovery_path = database_path;
-#else
-    if (recover_only || resume_paused) {
-        g_printerr("Persistent recovery is not available on this platform in M6.\n");
-        g_array_unref(cli.ids);
-        g_main_loop_unref(cli.loop);
-        sg_network_free(network);
-        sg_database_close(database);
-        g_free(database_path);
-        sg_core_shutdown();
-        return EXIT_FAILURE;
-    }
-#endif
     cli.manager = sg_manager_new(database, network, context, &config, &error);
     g_free(database_path);
     gboolean valid = cli.manager != NULL;
@@ -200,7 +222,14 @@ main(int argc, char *argv[])
 #ifdef G_OS_UNIX
         guint signal_id = g_unix_signal_add(SIGINT, interrupt, &cli);
 #endif
+#ifdef G_OS_WIN32
+        gboolean handler_installed = SetConsoleCtrlHandler(console_control, TRUE) != 0;
+        if (!handler_installed) g_warning("Windows console cancellation handler unavailable");
+#endif
         g_main_loop_run(cli.loop);
+#ifdef G_OS_WIN32
+        if (handler_installed) (void) SetConsoleCtrlHandler(console_control, FALSE);
+#endif
 #ifdef G_OS_UNIX
         g_source_remove(signal_id);
 #endif
@@ -218,4 +247,18 @@ main(int argc, char *argv[])
     sg_database_close(database);
     sg_core_shutdown();
     return cli.success ? EXIT_SUCCESS : EXIT_FAILURE;
+}
+
+int
+main(int argc, char *argv[])
+{
+#ifdef G_OS_WIN32
+    gchar **utf8 = g_win32_get_command_line();
+    if (utf8 == NULL) return EXIT_FAILURE;
+    int result = run_cli(argc, argv, &utf8);
+    g_strfreev(utf8);
+    return result;
+#else
+    return run_cli(argc, argv, NULL);
+#endif
 }

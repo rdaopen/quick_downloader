@@ -1,6 +1,8 @@
 #include "sg_dashboard.h"
 #include "sg_row.h"
+#include "sg_notification.h"
 #include "swiftget/sg_history.h"
+#include "swiftget/sg_platform_file.h"
 #include <gio/gio.h>
 #include <string.h>
 
@@ -360,6 +362,7 @@ flush_events(gpointer data)
     while (g_hash_table_iter_next(&it, &key, &value)) {
         SgRow *copy = value;
         SgRow *existing = g_hash_table_lookup(d->by_id, key);
+        gint old_status = existing != NULL ? sg_row_item(existing)->status : -1;
         if (existing != NULL) {
             Filter before = category(existing);
             sg_row_update(existing, sg_row_item(copy), TRUE);
@@ -367,6 +370,9 @@ flush_events(gpointer data)
         } else {
             insert_row(d, copy, TRUE);
         }
+        const SgManagerItem *updated = sg_row_item(copy);
+        if (updated->status != old_status && sg_manager_is_terminal(updated->status))
+            sg_notification_terminal(G_APPLICATION(gtk_window_get_application(d->window)), updated);
     }
     g_hash_table_remove_all(d->pending);
     if (refilter && d->current_filter != FILTER_ALL)
@@ -486,7 +492,7 @@ filename_changed(GtkEditable *editable, gpointer data)
 static gboolean
 valid_filename(const gchar *name)
 {
-    return name != NULL && *name != '\0' && !g_path_is_absolute(name) &&
+    return sg_file_valid_filename(name) && *name != '\0' && !g_path_is_absolute(name) &&
         strchr(name, '/') == NULL && strchr(name, '\\') == NULL &&
         g_strcmp0(name, ".") != 0 && g_strcmp0(name, "..") != 0;
 }

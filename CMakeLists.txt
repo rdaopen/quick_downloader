@@ -14,6 +14,7 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 option(SG_BUILD_GUI "Build GTK4 desktop application" ON)
 option(SG_BUILD_CLI "Build command-line downloader" ON)
+option(SG_POLLING_NETWORK "Use the active-only Multi polling driver (always on Windows)" OFF)
 option(SG_WARNINGS_AS_ERRORS "Treat compiler warnings as errors" OFF)
 
 find_package(PkgConfig REQUIRED)
@@ -50,6 +51,7 @@ add_library(swiftget_core STATIC
     src/core/sg_database.c
     src/core/sg_repository.c
     src/core/sg_history.c
+    src/platform/sg_platform_file.c
     src/network/sg_network.c
     src/download/sg_download_job.c
     src/download/sg_manager.c
@@ -59,6 +61,14 @@ add_library(swiftget_core STATIC
 )
 
 set_target_properties(swiftget_core PROPERTIES OUTPUT_NAME swiftget)
+if(SG_POLLING_NETWORK)
+    target_compile_definitions(swiftget_core PRIVATE SG_POLLING_NETWORK=1)
+endif()
+if(WIN32)
+    target_compile_definitions(swiftget_core PRIVATE _WIN32_WINNT=0x0A00)
+else()
+    target_compile_definitions(swiftget_core PRIVATE _FILE_OFFSET_BITS=64)
+endif()
 target_include_directories(swiftget_core PUBLIC
     ${PROJECT_SOURCE_DIR}/include
 )
@@ -74,6 +84,7 @@ if(SG_BUILD_GUI)
         src/ui/sg_application.c
         src/ui/sg_dashboard.c
         src/ui/sg_row.c
+        src/ui/sg_notification.c
     )
     target_link_libraries(swiftget PRIVATE
         swiftget_core PkgConfig::GTK4 sg_warnings
@@ -83,6 +94,18 @@ endif()
 if(SG_BUILD_CLI)
     add_executable(swiftget-cli src/cli/main.c)
     target_link_libraries(swiftget-cli PRIVATE swiftget_core sg_warnings)
+endif()
+
+include(GNUInstallDirs)
+if(SG_BUILD_GUI)
+    install(TARGETS swiftget RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        install(FILES packaging/linux/org.swiftget.SwiftGet.desktop
+                DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
+    endif()
+endif()
+if(SG_BUILD_CLI)
+    install(TARGETS swiftget-cli RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 endif()
 
 include(CTest)
@@ -95,6 +118,10 @@ if(BUILD_TESTING)
     add_executable(test_database tests/test_database.c)
     target_link_libraries(test_database PRIVATE swiftget_core sg_warnings)
     add_test(NAME database_tests COMMAND test_database)
+
+    add_executable(test_platform_file tests/test_platform_file.c)
+    target_link_libraries(test_platform_file PRIVATE swiftget_core sg_warnings)
+    add_test(NAME platform_file_tests COMMAND test_platform_file)
 
     add_executable(test_history tests/test_history.c)
     target_link_libraries(test_history PRIVATE swiftget_core SQLite::SQLite3 sg_warnings)
@@ -138,7 +165,7 @@ if(BUILD_TESTING)
     )
     set_tests_properties(manager_tests PROPERTIES TIMEOUT 100)
 
-    if(UNIX)
+    if(UNIX OR WIN32)
         add_executable(test_recovery tests/test_recovery.c)
         target_link_libraries(test_recovery PRIVATE swiftget_core SQLite::SQLite3 sg_warnings)
         add_test(NAME recovery_tests
