@@ -88,7 +88,7 @@ sg_recovery_open(const gchar *database_path, GError **error)
     }
     gchar *canonical = sg_file_resolve_database(database_path);
     if (canonical == NULL) {
-        g_set_error(error, G_IO_ERROR, g_io_error_from_errno(errno),
+        g_set_error(error, G_IO_ERROR, (gint) g_io_error_from_errno(errno),
                     "Cannot resolve existing database: %s", g_strerror(errno));
         return NULL;
     }
@@ -229,7 +229,7 @@ sg_recovery_checkpoint(SgRecovery *s, gint64 id,
         bind_text(q, 5, device) && bind_text(q, 6, inode) &&
         sqlite3_bind_int64(q, 7, (gint64) bytes) == SQLITE_OK &&
         sqlite3_bind_int64(q, 8, total) == SQLITE_OK &&
-        sqlite3_bind_int(q, 9, phase) == SQLITE_OK, TRUE, error);
+        sqlite3_bind_int(q, 9, (int) phase) == SQLITE_OK, TRUE, error);
     g_mutex_unlock(&s->lock);
     return ok;
 }

@@ -1,7 +1,12 @@
+#if defined(__APPLE__) && !defined(_DARWIN_C_SOURCE)
+#define _DARWIN_C_SOURCE 1
+#endif
+
 #ifndef _WIN32
 #define _XOPEN_SOURCE 700
 #define _POSIX_C_SOURCE 200809L
 #endif
+
 #include "swiftget/sg_platform_file.h"
 #include <gio/gio.h>
 #include <glib/gstdio.h>
@@ -285,7 +290,7 @@ gboolean sg_file_sync_parent(const gchar *path, GError **error)
     gint saved = errno;
     if (fd >= 0) (void) g_close(fd, NULL);
     if (!ok) {
-        g_set_error(error, G_IO_ERROR, g_io_error_from_errno(saved),
+        g_set_error(error, G_IO_ERROR, (gint) g_io_error_from_errno(saved),
             "Cannot sync download directory: %s", g_strerror(saved));
     }
     errno = saved;
